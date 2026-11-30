@@ -15,6 +15,4 @@ return new class extends Migration
             $table->dropColumn('transformer');
         });
     }
-
-    public function down(): void {}
 };

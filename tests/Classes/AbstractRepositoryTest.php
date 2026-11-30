@@ -204,7 +204,12 @@ it('creates model instance when model class exists', function(): void {
 
         protected $visible = ['visible'];
 
-        protected function afterCreate(): void {}
+        public bool $afterCreateCalled = false;
+
+        protected function afterCreate(): void
+        {
+            $this->afterCreateCalled = true;
+        }
     };
 
     $result = $repository->createModel();
@@ -216,6 +221,8 @@ it('creates model instance when model class exists', function(): void {
         ->and($result->getVisible())->toBe(['visible']);
 
     $result->fireEvent('model.afterCreate');
+
+    expect($repository->afterCreateCalled)->toBeTrue();
 });
 
 it('sets nested model attributes when attribute is nested', function(): void {
