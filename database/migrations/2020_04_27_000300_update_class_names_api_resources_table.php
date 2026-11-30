@@ -45,6 +45,4 @@ return new class extends Migration
             ->orWhere('transformer', 'Igniter\Local\ApiResources\Transformers\LocationTransformer')
             ->update(['transformer' => LocationTransformer::class]);
     }
-
-    public function down(): void {}
 };

@@ -14,6 +14,4 @@ return new class extends Migration
             $table->dropColumn('controller');
         });
     }
-
-    public function down(): void {}
 };

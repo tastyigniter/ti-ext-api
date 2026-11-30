@@ -13,6 +13,7 @@ use Igniter\User\Models\Address;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Igniter\User\Models\UserGroup;
+use Igniter\User\Models\UserRole;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 
@@ -484,4 +485,82 @@ it('deletes an order', function(): void {
         ->assertStatus(204);
 
     expect(Order::find($order->getKey()))->toBeNull();
+});
+
+function enableOrderWorkflow(): Status
+{
+    $status = Status::factory()->create();
+    setting()->set([
+        'enable_status_workflow' => true,
+        'accepted_order_status' => $status->getKey(),
+        'rejected_reasons' => [
+            ['code' => 'out_of_stock', 'comment' => 'Out of stock', 'status_id' => $status->getKey()],
+        ],
+        'limit_users' => [],
+    ]);
+
+    return $status;
+}
+
+it('does not let a customer accept or reject another customer order', function(string $route, array $data): void {
+    enableOrderWorkflow();
+    $victim = Customer::factory()->create();
+    $order = Order::factory()->create(['customer_id' => $victim->getKey(), 'email' => 'victim@example.com']);
+    $statusId = $order->status_id;
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+
+    $this->postJson(route($route, [$order->getKey()]), $data)
+        ->assertForbidden()
+        ->assertDontSee('victim@example.com');
+
+    expect($order->fresh()->status_id)->toBe($statusId)
+        ->and($order->fresh()->status_history)->toBeEmpty();
+})->with([
+    'accept' => ['igniter.api.orders.accept', []],
+    'reject' => ['igniter.api.orders.reject', ['reason_code' => 'out_of_stock']],
+]);
+
+it('does not let a customer accept or reject their own order', function(string $route, array $data): void {
+    enableOrderWorkflow();
+    $customer = Customer::factory()->create();
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    Sanctum::actingAs($customer, ['orders:*']);
+
+    $this->postJson(route($route, [$order->getKey()]), $data)->assertForbidden();
+})->with([
+    'accept' => ['igniter.api.orders.accept', []],
+    'reject' => ['igniter.api.orders.reject', ['reason_code' => 'out_of_stock']],
+]);
+
+it('does not let staff without the orders permission accept or reject orders', function(string $route, array $data): void {
+    enableOrderWorkflow();
+    $order = Order::factory()->create();
+    $role = UserRole::factory()->create(['permissions' => ['Admin.Menus' => 1]]);
+    Sanctum::actingAs(User::factory()->for($role, 'role')->create(['super_user' => false]), ['orders:*']);
+
+    $this->postJson(route($route, [$order->getKey()]), $data)->assertForbidden();
+})->with([
+    'accept' => ['igniter.api.orders.accept', []],
+    'reject' => ['igniter.api.orders.reject', ['reason_code' => 'out_of_stock']],
+]);
+
+it('does not let staff accept or reject an order outside their assignee scope', function(string $route, array $data): void {
+    enableOrderWorkflow();
+    $order = Order::factory()->create();
+    $order->assignee()->associate(User::factory()->create())->save();
+    $role = UserRole::factory()->create(['permissions' => ['Admin.Orders' => 1]]);
+    $staff = User::factory()->for($role, 'role')->create(['super_user' => false, 'status' => true, 'sale_permission' => 3]);
+    Sanctum::actingAs($staff, ['orders:*']);
+
+    $this->postJson(route($route, [$order->getKey()]), $data)->assertNotFound();
+})->with([
+    'accept' => ['igniter.api.orders.accept', []],
+    'reject' => ['igniter.api.orders.reject', ['reason_code' => 'out_of_stock']],
+]);
+
+it('returns 404 when accepting an order with a non-numeric id', function(): void {
+    enableOrderWorkflow();
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+
+    $this->postJson(route('igniter.api.orders.accept', ['abc']))->assertNotFound();
 });
