@@ -15,9 +15,11 @@ use Igniter\Api\Http\Actions\RestController;
 use Igniter\Cart\Classes\StatusWorkflowManager;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Exception\ApplicationException;
+use Igniter\User\Models\User;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Orders API Controller
@@ -49,10 +51,7 @@ class Orders extends ApiController
 
     public function updateStatus(StatusRequest $request, int $orderId): Response
     {
-        throw_if(
-            ($token = $this->getToken()) && $token->isForCustomer(),
-            new AccessDeniedHttpException('Customers are not allowed to update order status.')
-        );
+        $this->authorizeStaffOnly();
 
         $data = $request->validated();
 
@@ -73,6 +72,8 @@ class Orders extends ApiController
 
     public function accept(Request $request, int|string $orderId): array|Response
     {
+        $this->authorizeStaffOnly();
+
         $manager = resolve(StatusWorkflowManager::class);
         $userId = $this->user()?->getKey();
         $userId = $userId !== null ? (int)$userId : null;
@@ -81,7 +82,7 @@ class Orders extends ApiController
             return response()->json(['message' => lang('igniter.cart::default.orders.alert_workflow_unavailable')], 403);
         }
 
-        $order = Order::query()->find($orderId);
+        $order = $this->findOrderForStaff($orderId);
         if (!$order instanceof Order) {
             return response()->json(['message' => lang('igniter.cart::default.orders.alert_order_not_found')], 404);
         }
@@ -92,11 +93,13 @@ class Orders extends ApiController
             return response()->json(['message' => $ex->getMessage()], 422);
         }
 
-        return $this->orderDocument($order);
+        return $this->orderResponse($order);
     }
 
     public function reject(Request $request, int|string $orderId): array|Response
     {
+        $this->authorizeStaffOnly();
+
         $manager = resolve(StatusWorkflowManager::class);
         $userId = $this->user()?->getKey();
         $userId = $userId !== null ? (int)$userId : null;
@@ -105,7 +108,7 @@ class Orders extends ApiController
             return response()->json(['message' => lang('igniter.cart::default.orders.alert_workflow_unavailable')], 403);
         }
 
-        $order = Order::query()->find($orderId);
+        $order = $this->findOrderForStaff($orderId);
         if (!$order instanceof Order) {
             return response()->json(['message' => lang('igniter.cart::default.orders.alert_order_not_found')], 404);
         }
@@ -120,7 +123,39 @@ class Orders extends ApiController
             return response()->json(['message' => $ex->getMessage()], 422);
         }
 
-        return $this->orderDocument($order);
+        return $this->orderResponse($order);
+    }
+
+    /**
+     * Status changes are staff actions. Customer tokens carry the `orders:*`
+     * ability by default, so the ability check alone does not keep them out.
+     */
+    protected function authorizeStaffOnly(): void
+    {
+        throw_unless(
+            $this->user() instanceof User,
+            new AccessDeniedHttpException('Customers are not allowed to update order status.')
+        );
+    }
+
+    /**
+     * Finds the order through the repository, so the staff member's location and
+     * assignee scopes apply. Orders outside them are reported as not found.
+     */
+    protected function findOrderForStaff(int|string $orderId): ?Order
+    {
+        if (!is_numeric($orderId)) {
+            return null;
+        }
+
+        try {
+            /** @var Order $order */
+            $order = app(OrderRepository::class)->find((int)$orderId);
+        } catch (NotFoundHttpException) {
+            return null;
+        }
+
+        return $order;
     }
 
     public function totals(OrderTotalsRequest $request): array|Response
@@ -175,7 +210,7 @@ class Orders extends ApiController
         }
     }
 
-    protected function orderDocument(Order $order): array
+    protected function orderResponse(Order $order): array
     {
         return $this->fractal()
             ->item($order)

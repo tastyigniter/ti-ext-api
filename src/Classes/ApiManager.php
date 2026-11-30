@@ -135,7 +135,9 @@ class ApiManager
             return false;
         }
 
-        $authorization = array_get((array)($currentResource->options['authorization'] ?? []), $action, 'all');
+        // Only actions explicitly mapped as public skip the check. Custom routes such
+        // as `orders/{id}/accept` are not in the map and must still be permitted.
+        $authorization = array_get((array)($currentResource->options['authorization'] ?? []), $action);
         if (in_array($authorization, ['guest', 'all'], true)) {
             return true;
         }
