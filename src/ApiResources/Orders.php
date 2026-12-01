@@ -201,6 +201,11 @@ class Orders extends ApiController
             $model->addOrderTotals(json_decode(json_encode($orderTotals), true));
         }
 
+        // Order status and payment state are staff actions.
+        if (!$this->user() instanceof User) {
+            return;
+        }
+
         if ($orderStatus = request()->input('status_id', false)) {
             $model->updateOrderStatus($orderStatus, ['comment' => request()->input('status_comment')]);
         }

@@ -34,6 +34,11 @@ class AbstractRepository
 
     protected static $customerAwareConfig;
 
+    /**
+     * @var array<int, string> Attributes and relations a customer token may not write on the repository model.
+     */
+    protected array $customerGuarded = [];
+
     public function find(int $id, array $attributes = ['*'])
     {
         $model = $this->createModel();
@@ -244,6 +249,10 @@ class AbstractRepository
                 continue;
             }
 
+            if ($this->isCustomerGuarded($model, $attribute)) {
+                continue;
+            }
+
             $isNested = ($attribute == 'pivot' || (
                 $model->hasRelation($attribute) &&
                 in_array($model->getRelationType($attribute), $singularTypes)
@@ -297,6 +306,26 @@ class AbstractRepository
         if ($columnName && $model->getKeyName() !== $columnName && $customer = $this->getCustomerAwareUser()) {
             $model->{$columnName} = $customer->getKey();
         }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getCustomerGuarded(): array
+    {
+        return $this->customerGuarded;
+    }
+
+    protected function isCustomerGuarded($model, string $attribute): bool
+    {
+        if (!in_array($attribute, $this->getCustomerGuarded(), true)) {
+            return false;
+        }
+
+        // Only the repository's own model is checked, nested models keep their own rules.
+        return request()->user() instanceof Customer
+            && $this->modelClass !== null
+            && is_a($model, $this->modelClass);
     }
 
     protected function getCustomerAwareColumn()

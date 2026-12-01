@@ -564,3 +564,122 @@ it('returns 404 when accepting an order with a non-numeric id', function(): void
 
     $this->postJson(route('igniter.api.orders.accept', ['abc']))->assertNotFound();
 });
+
+it('ignores staff-only order fields when a customer creates an order', function(): void {
+    Mail::fake();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->superUser()->create();
+    $group = UserGroup::factory()->create();
+    $status = Status::isForOrder()->get()->last();
+
+    $response = $this
+        ->post(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'payment' => 'cod',
+            'order_type' => Location::COLLECTION,
+            'assignee_id' => $staff->getKey(),
+            'assignee_group_id' => $group->getKey(),
+            'status_id' => $status->getKey(),
+            'processed' => true,
+            'hash' => 'chosen-hash',
+        ])
+        ->assertCreated();
+
+    $order = Order::find($response->json('data.id'));
+
+    expect($order->customer_id)->toBe($customer->getKey())
+        ->and($order->assignee_id)->toBeNull()
+        ->and($order->assignee_group_id)->toBeNull()
+        ->and($order->status_id)->not->toBe($status->getKey())
+        ->and((bool)$order->processed)->toBeFalse()
+        ->and($order->hash)->not->toBe('chosen-hash');
+});
+
+it('ignores staff-only order fields and nested staff records when a customer updates an order', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->create(['email' => 'staff@domain.tld']);
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    $order->assignee()->associate($staff)->save();
+    $otherStaff = User::factory()->superUser()->create();
+    $passwordHash = $staff->fresh()->password;
+
+    $this
+        ->put(route('igniter.api.orders.update', [$order->getKey()]), [
+            'assignee_id' => $otherStaff->getKey(),
+            'assignee' => ['email' => 'attacker@domain.tld', 'password' => 'Pa$$w0rd!!!'],
+            'location' => ['location_name' => 'Changed'],
+        ])
+        ->assertOk();
+
+    $staff = $staff->fresh();
+
+    expect($order->fresh()->assignee_id)->toBe($staff->getKey())
+        ->and($staff->email)->toBe('staff@domain.tld')
+        ->and($staff->password)->toBe($passwordHash)
+        ->and($order->location->fresh()->location_name)->not->toBe('Changed');
+});
+
+it('does not include the assignee or assignee group for customers', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->superUser()->create();
+    $staff->resetPassword();
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    $order->assignee()->associate($staff);
+    $order->assignee_group()->associate(UserGroup::factory()->create());
+    $order->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'assignee,assignee_group']))
+        ->assertOk()
+        ->assertJsonMissingPath('included')
+        ->assertJsonPath('data.relationships.assignee.data', null)
+        ->assertJsonPath('data.relationships.assignee_group.data', null);
+
+    expect($response->getContent())
+        ->not->toContain('reset_code')
+        ->not->toContain($staff->email);
+});
+
+it('does not expose staff credentials or reset codes in the assignee include', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $assignee = User::factory()->create();
+    $assignee->resetPassword();
+    $assignee->getActivationCode();
+    $order = Order::factory()->create();
+    $order->assignee()->associate($assignee)->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'assignee']))
+        ->assertOk()
+        ->assertJsonPath('included.0.id', (string)$assignee->getKey())
+        ->assertJsonPath('included.0.attributes.email', $assignee->email);
+
+    expect($response->json('included.0.attributes'))->not->toHaveKeys([
+        'password', 'remember_token', 'reset_code', 'reset_time', 'activation_code',
+    ]);
+});
+
+it('does not expose customer credentials or reset codes in the customer include', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $orderCustomer = Customer::factory()->create();
+    $orderCustomer->resetPassword();
+    $orderCustomer->getActivationCode();
+    $order = Order::factory()->create();
+    $order->customer()->associate($orderCustomer)->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'customer']))
+        ->assertOk()
+        ->assertJsonPath('included.0.attributes.email', $orderCustomer->email);
+
+    expect($response->json('included.0.attributes'))->not->toHaveKeys([
+        'password', 'remember_token', 'reset_code', 'reset_time', 'activation_code', 'ip_address',
+    ]);
+});

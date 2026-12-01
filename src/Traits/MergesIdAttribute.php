@@ -8,9 +8,16 @@ use Igniter\Flame\Database\Model;
 
 trait MergesIdAttribute
 {
-    public function mergesIdAttribute(Model $model, array $data = []): array
+    /**
+     * @param array<int, string>|null $only Attributes to keep from the model, or null to keep all serialized attributes.
+     */
+    public function mergesIdAttribute(Model $model, array $data = [], ?array $only = null): array
     {
         $array = $model->toArray();
+        if ($only !== null) {
+            $array = array_only($array, $only);
+        }
+
         if (array_key_exists($model->getKeyName(), $array)) {
             unset($array[$model->getKeyName()]);
         }

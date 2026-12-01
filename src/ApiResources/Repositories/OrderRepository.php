@@ -17,4 +17,22 @@ class OrderRepository extends AbstractRepository
     protected static $locationAwareConfig = [];
 
     protected static $customerAwareConfig = [];
+
+    protected array $customerGuarded = [
+        'assignee_id',
+        'assignee_group_id',
+        'assignee_updated_at',
+        'status_id',
+        'status_updated_at',
+        'processed',
+        'invoice_prefix',
+        'invoice_date',
+        'hash',
+        'assignee',
+        'assignee_group',
+        'status',
+        'customer',
+        'location',
+        'payment_method',
+    ];
 }
