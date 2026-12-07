@@ -107,7 +107,15 @@ class OrderTotalsCalculator
         $menu = Menu::findBy($menuId, $location);
         throw_unless($menu instanceof Menu, new ApplicationException(sprintf('Menu item %s was not found.', $menuId)));
 
-        $options = $this->cartOptionsForMenu($menu, (array)($orderMenu['options'] ?? []));
+        $cartManager = $this->makeCartManager($cart);
+        $cartManager->validateCartMenuItem($menu, $qty);
+
+        $options = $cartManager->prepareMenuOptions(
+            $menu, $this->selectedMenuOptions($menu, (array)($orderMenu['options'] ?? [])),
+        );
+
+        $cartManager->validateIngredientStock($menu, $qty, $options);
+
         /** @var CartItem $cartItem */
         $cartItem = $cart->add($menu, $qty, $options, $comment);
 
@@ -133,8 +141,13 @@ class OrderTotalsCalculator
         ], fn(mixed $value): bool => $value !== null);
     }
 
+    protected function makeCartManager(Cart $cart): OrderCartManager
+    {
+        return new OrderCartManager($cart);
+    }
+
     /**
-     * @return list<array{id: int, name: string, values: list<array{id: int, name: string, price: float, qty: int}>}>
+     * @return list<array{id: int, name: string, values: list<array{id: int, name: string, price: float, qty: int, free_qty: int}>}>
      */
     protected function serializeCartItemOptions(CartItem $cartItem): array
     {
@@ -146,61 +159,54 @@ class OrderTotalsCalculator
                 'name' => (string)$value->name,
                 'price' => (float)$value->price,
                 'qty' => max(1, (int)$value->qty),
+                'free_qty' => max(0, (int)$value->free_qty),
             ])->values()->all(),
         ])->values()->all();
     }
 
     /**
-     * @param  list<array<string, mixed>>  $selectedOptions
-     * @return list<array{id: int, name: string, values: list<array{id: int, name: string, price: float, qty: int}>}>
+     * Converts API option selections into the storefront's menu_options shape.
+     * Options or values that do not belong to the menu are rejected; required,
+     * min/max and stock rules are checked by the cart manager.
+     *
+     * @param  array<int|string, mixed>  $selectedOptions
+     * @return array<int, array{option_values: array<int|string, mixed>}>
      */
-    protected function cartOptionsForMenu(Menu $menu, array $selectedOptions): array
+    protected function selectedMenuOptions(Menu $menu, array $selectedOptions): array
     {
         /** @var Collection<int, MenuItemOption> $menuOptions */
         $menuOptions = $menu->menu_options->keyBy('menu_option_id');
         $result = [];
 
         foreach ($selectedOptions as $selected) {
-            if (!is_array($selected)) {
-                continue;
-            }
-
-            $optionId = (int)($selected['id'] ?? 0);
+            $optionId = is_array($selected) ? (int)($selected['id'] ?? 0) : 0;
             $menuOption = $menuOptions->get($optionId);
-            if (!$menuOption instanceof MenuItemOption) {
-                continue;
-            }
+            throw_unless($menuOption instanceof MenuItemOption, new ApplicationException(
+                lang('igniter.cart::default.alert_option_not_found'),
+            ));
 
-            $values = [];
+            $keyedByValue = in_array($menuOption->display_type, ['quantity', 'checkbox'], true);
+            $values = $result[$optionId]['option_values'] ?? [];
+
             foreach ((array)($selected['values'] ?? []) as $selectedValue) {
-                if (!is_array($selectedValue)) {
-                    continue;
-                }
-
-                $valueId = (int)($selectedValue['id'] ?? 0);
+                $valueId = is_array($selectedValue) ? (int)($selectedValue['id'] ?? 0) : 0;
                 /** @var MenuItemOptionValue|null $optionValue */
                 $optionValue = $menuOption->menu_option_values->firstWhere('menu_option_value_id', $valueId);
-                if (!$optionValue instanceof MenuItemOptionValue) {
-                    continue;
+                throw_unless($optionValue instanceof MenuItemOptionValue, new ApplicationException(
+                    sprintf(lang('igniter.cart::default.alert_option_value_not_found'), $valueId),
+                ));
+
+                if ($keyedByValue) {
+                    $values[$valueId] = [
+                        'id' => $valueId,
+                        'qty' => max(1, (int)($selectedValue['qty'] ?? 1)),
+                    ];
+                } else {
+                    $values[] = $valueId;
                 }
-
-                $values[] = [
-                    'id' => (int)$optionValue->menu_option_value_id,
-                    'name' => (string)$optionValue->name,
-                    'price' => (float)$optionValue->price,
-                    'qty' => max(1, (int)($selectedValue['qty'] ?? 1)),
-                ];
             }
 
-            if ($values === []) {
-                continue;
-            }
-
-            $result[] = [
-                'id' => (int)$menuOption->menu_option_id,
-                'name' => (string)$menuOption->option_name,
-                'values' => $values,
-            ];
+            $result[$optionId] = ['option_values' => $values];
         }
 
         return $result;

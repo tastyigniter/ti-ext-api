@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Requests;
 
+use Igniter\Cart\Classes\CartManager;
 use Igniter\System\Classes\FormRequest;
+use Igniter\User\Models\User;
 use Override;
 
 class OrderRequest extends FormRequest
@@ -54,6 +56,11 @@ class OrderRequest extends FormRequest
             $rules['order_type'][] = 'required';
         }
 
+        // Customer orders are priced on the server from these lines, see Orders::restBeforeCreate().
+        if (strtolower($this->method()) === 'post' && !$this->user() instanceof User) {
+            $rules = array_merge($rules, $this->customerOrderRules());
+        }
+
         if ($this->input('order_type', 'collection') == 'delivery') {
             $rules['address_id'] = ['integer'];
             $rules['address.address_1'] = ['required', 'min:3', 'max:128'];
@@ -67,9 +74,37 @@ class OrderRequest extends FormRequest
         return $rules;
     }
 
+    protected function customerOrderRules(): array
+    {
+        return [
+            'location_id' => ['required', 'integer'],
+            'order_menus' => ['required', 'array', 'min:1'],
+            'order_menus.*.id' => ['required', 'integer'],
+            'order_menus.*.qty' => ['required', 'integer', 'min:1'],
+            'order_menus.*.comment' => ['sometimes', 'nullable', 'string', 'max:'.CartManager::MAX_ITEM_COMMENT_LENGTH],
+            'order_menus.*.options' => ['sometimes', 'array'],
+            'order_menus.*.options.*.id' => ['required', 'integer'],
+            'order_menus.*.options.*.values' => ['required', 'array'],
+            'order_menus.*.options.*.values.*.id' => ['required', 'integer'],
+            'order_menus.*.options.*.values.*.qty' => ['sometimes', 'integer', 'min:1'],
+            'coupon' => ['sometimes', 'nullable', 'string', 'max:48'],
+            'tip' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'tip_custom' => ['sometimes', 'boolean'],
+        ];
+    }
+
+    /**
+     * Order lines are validated, but kept out of the repository payload.
+     */
+    #[Override]
+    public function validationData()
+    {
+        return parent::all();
+    }
+
     #[Override]
     public function all($keys = null)
     {
-        return array_except(parent::all($keys), ['order_menus', 'order_totals']);
+        return array_except(parent::all($keys), ['order_menus', 'order_totals', 'coupon', 'tip', 'tip_custom']);
     }
 }

@@ -7,14 +7,17 @@ namespace Igniter\Api\Tests\Classes;
 use Igniter\Api\Classes\OrderTotalsCalculator;
 use Igniter\Cart\Cart;
 use Igniter\Cart\CartCondition;
+use Igniter\Cart\CartContent;
 use Igniter\Cart\CartItem;
 use Igniter\Cart\CartItemOptions;
 use Igniter\Cart\Classes\CartConditionManager;
 use Igniter\Cart\Models\CartSettings;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
+use Igniter\Cart\Models\MenuOptionValue;
 use Igniter\Coupons\Models\Coupon;
 use Igniter\Flame\Exception\ApplicationException;
+use Igniter\Local\Facades\Location as LocationFacade;
 use Igniter\Local\Models\Location;
 use ReflectionMethod;
 
@@ -52,15 +55,22 @@ it('skips disabled and empty cart conditions', function(): void {
         ->and(collect($result['order_totals'])->pluck('code')->all())->toContain('subtotal', 'total');
 });
 
+function createMenuWithOption(string $displayType, array $menuOptionAttributes = [], array $valueAttributes = []): array
+{
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+    $option = MenuOption::factory()->create(['display_type' => $displayType]);
+    $optionValue = MenuOptionValue::factory()->create(['option_id' => $option->getKey(), 'price' => 2]);
+    $menuOption = $menu->menu_options()->create(array_merge(['option_id' => $option->getKey()], $menuOptionAttributes));
+    $menuOptionValue = $menuOption->menu_option_values()->create(array_merge([
+        'option_value_id' => $optionValue->getKey(),
+    ], $valueAttributes));
+
+    return [$menu->fresh(), $menuOption, $menuOptionValue];
+}
+
 it('includes selected menu options in calculated totals', function(): void {
     $location = Location::factory()->create();
-    $menu = Menu::factory()->create(['menu_price' => 10]);
-    $option = MenuOption::factory()->create(['display_type' => 'radio']);
-    $menuOption = $menu->menu_options()->create(['option_id' => $option->getKey()]);
-    $menuOptionValue = $menuOption->menu_option_values()->create([
-        'option_value_id' => 1,
-        'price' => 2,
-    ]);
+    [$menu, $menuOption, $menuOptionValue] = createMenuWithOption('quantity');
 
     $result = resolve(OrderTotalsCalculator::class)->calculate(
         (int)$location->getKey(),
@@ -69,28 +79,110 @@ it('includes selected menu options in calculated totals', function(): void {
             'id' => $menu->getKey(),
             'qty' => 1,
             'line_id' => 'line-opt',
-            'options' => [
-                'skip-me',
-                ['id' => 999999, 'values' => [['id' => 1]]],
-                [
-                    'id' => $menuOption->getKey(),
-                    'values' => [
-                        'skip',
-                        ['id' => 999999],
-                        ['id' => $menuOptionValue->getKey(), 'qty' => 2],
-                    ],
-                ],
-                [
-                    'id' => $menuOption->getKey(),
-                    'values' => [],
-                ],
-            ],
+            'options' => [[
+                'id' => $menuOption->getKey(),
+                'values' => [['id' => $menuOptionValue->getKey(), 'qty' => 2, 'price' => 0]],
+            ]],
         ]],
     );
 
     expect($result['order_menus'][0]['options'])->toHaveCount(1)
         ->and($result['order_menus'][0]['options'][0]['values'][0]['id'])->toBe($menuOptionValue->getKey())
-        ->and($result['order_menus'][0]['options'][0]['values'][0]['qty'])->toBe(2);
+        ->and($result['order_menus'][0]['options'][0]['values'][0]['qty'])->toBe(2)
+        ->and($result['order_menus'][0]['options'][0]['values'][0]['price'])->toBe(2.0)
+        ->and($result['order_total'])->toEqual(14);
+});
+
+it('uses one of each selected value for single choice options', function(): void {
+    $location = Location::factory()->create();
+    [$menu, $menuOption, $menuOptionValue] = createMenuWithOption('radio');
+
+    $result = resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [[
+            'id' => $menu->getKey(),
+            'qty' => 1,
+            'options' => [['id' => $menuOption->getKey(), 'values' => [['id' => $menuOptionValue->getKey(), 'qty' => 5]]]],
+        ]],
+    );
+
+    expect($result['order_menus'][0]['options'][0]['values'][0]['qty'])->toBe(1)
+        ->and($result['order_total'])->toEqual(12);
+});
+
+it('applies free option quantities', function(): void {
+    $location = Location::factory()->create();
+    [$menu, $menuOption, $menuOptionValue] = createMenuWithOption('quantity', [], ['free_quantity' => 1]);
+
+    $result = resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [[
+            'id' => $menu->getKey(),
+            'qty' => 1,
+            'options' => [['id' => $menuOption->getKey(), 'values' => [['id' => $menuOptionValue->getKey(), 'qty' => 3]]]],
+        ]],
+    );
+
+    expect($result['order_menus'][0]['options'][0]['values'][0]['free_qty'])->toBe(1)
+        ->and($result['order_total'])->toEqual(14);
+});
+
+it('rejects menu options that do not belong to the menu', function(array $options): void {
+    $location = Location::factory()->create();
+    [$menu, $menuOption, $menuOptionValue] = createMenuWithOption('radio');
+
+    $options = array_map(fn(mixed $option): mixed => is_array($option) ? array_merge(
+        ['id' => $menuOption->getKey()],
+        $option,
+        ['values' => array_map(fn(array $value): array => array_merge(['id' => $menuOptionValue->getKey()], $value), $option['values'] ?? [])],
+    ) : $option, $options);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1, 'options' => $options]],
+    ))->toThrow(ApplicationException::class);
+})->with([
+    'unknown option' => [[['id' => 999999, 'values' => [[]]]]],
+    'unknown option value' => [[['values' => [['id' => 999999]]]]],
+    'malformed option' => [['skip-me']],
+]);
+
+it('rejects a missing required option', function(): void {
+    $location = Location::factory()->create();
+    [$menu] = createMenuWithOption('radio', ['is_required' => true]);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+    ))->toThrow(ApplicationException::class);
+});
+
+it('rejects a menu item that is not offered at the location', function(): void {
+    $location = Location::factory()->create();
+    $otherLocation = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+    $menu->locations()->attach($otherLocation);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+    ))->toThrow(ApplicationException::class);
+});
+
+it('rejects a quantity below the menu minimum', function(): void {
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10, 'minimum_qty' => 2]);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+    ))->toThrow(ApplicationException::class);
 });
 
 it('uses zero unit prices when cart item quantity is zero', function(): void {
@@ -105,6 +197,10 @@ it('uses zero unit prices when cart item quantity is zero', function(): void {
 
     $cart = mock(Cart::class);
     $cart->shouldReceive('add')->once()->andReturn($cartItem);
+    $cart->shouldReceive('content')->andReturn(new CartContent);
+
+    LocationFacade::setCurrent($location);
+    LocationFacade::updateOrderType(Location::COLLECTION);
 
     $result = (new ReflectionMethod(OrderTotalsCalculator::class, 'addMenuToCart'))
         ->invoke(new OrderTotalsCalculator, $cart, ['id' => $menu->getKey(), 'qty' => 1], $location);

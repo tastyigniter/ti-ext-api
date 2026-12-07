@@ -11,6 +11,7 @@ use Igniter\Api\ApiResources\Requests\StatusRequest;
 use Igniter\Api\ApiResources\Transformers\OrderTransformer;
 use Igniter\Api\Classes\ApiController;
 use Igniter\Api\Classes\OrderTotalsCalculator;
+use Igniter\Api\Exceptions\ValidationHttpException;
 use Igniter\Api\Http\Actions\RestController;
 use Igniter\Cart\Classes\StatusWorkflowManager;
 use Igniter\Cart\Models\Order;
@@ -48,6 +49,13 @@ class Orders extends ApiController
     ];
 
     protected string|array $requiredAbilities = ['orders:*'];
+
+    /**
+     * Server-side priced lines and totals for a customer order, see restBeforeCreate().
+     *
+     * @var array{order_total: float, order_menus: list<array<string, mixed>>, order_totals: list<array<string, mixed>>}|null
+     */
+    protected ?array $customerOrderTotals = null;
 
     public function updateStatus(StatusRequest $request, int $orderId): Response
     {
@@ -184,9 +192,44 @@ class Orders extends ApiController
         ];
     }
 
+    /**
+     * Customers may not set prices: their order lines and totals are rebuilt from
+     * the menu, options, coupon and tip before the order is saved, and a line that
+     * cannot be ordered rejects the whole request.
+     */
+    public function restBeforeCreate($model): void
+    {
+        $this->customerOrderTotals = null;
+
+        if ($this->user() instanceof User) {
+            return;
+        }
+
+        try {
+            $this->customerOrderTotals = resolve(OrderTotalsCalculator::class)->calculate(
+                request()->integer('location_id'),
+                request()->string('order_type')->toString(),
+                (array)request()->input('order_menus', []),
+                request()->filled('coupon') ? request()->string('coupon')->toString() : null,
+                request()->filled('tip') ? (float)request()->input('tip') : null,
+                request()->boolean('tip_custom'),
+            );
+        } catch (ApplicationException $ex) {
+            throw new ValidationHttpException(['order_menus' => [$ex->getMessage()]], $ex);
+        }
+    }
+
     public function restAfterSave($model): void
     {
-        if ($orderMenus = (array)request()->input('order_menus', [])) {
+        if ($this->user() instanceof User) {
+            $orderMenus = (array)request()->input('order_menus', []);
+            $orderTotals = (array)request()->input('order_totals', []);
+        } else {
+            $orderMenus = $this->customerOrderTotals['order_menus'] ?? [];
+            $orderTotals = $this->customerOrderTotals['order_totals'] ?? [];
+        }
+
+        if ($orderMenus !== []) {
             $model->addOrderMenus(json_decode(json_encode($orderMenus)));
 
             $total_items = 0;
@@ -197,7 +240,7 @@ class Orders extends ApiController
             $model->total_items = $total_items;
         }
 
-        if ($orderTotals = (array)request()->input('order_totals', [])) {
+        if ($orderTotals !== []) {
             $model->addOrderTotals(json_decode(json_encode($orderTotals), true));
         }
 
