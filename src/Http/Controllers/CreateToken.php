@@ -22,7 +22,7 @@ class CreateToken extends Controller
     {
         $request->validate([
             'email' => ['required', 'email:filter'],
-            'password' => 'required',
+            'password' => ['required', 'string', 'min:6', 'max:255'],
             'is_admin' => 'boolean',
             'device_name' => ['required', 'string', 'max:255'],
             'abilities.*' => 'regex:/^[a-zA-Z-_\*\.\:]+$/',
