@@ -46,6 +46,18 @@ class CreateToken extends Controller
             ]);
         }
 
+        if ($user instanceof Customer && !$user->hasVerifiedEmail()) {
+            throw ValidationException::withMessages([
+                'email' => [lang('igniter.user::default.login.alert_email_not_verified')],
+            ]);
+        }
+
+        if ($user instanceof Customer && !$user->is_activated) {
+            throw ValidationException::withMessages([
+                'email' => [lang('igniter.user::default.login.alert_account_not_approved')],
+            ]);
+        }
+
         if (!$user->is_activated) {
             throw ValidationException::withMessages([
                 'email' => ['Inactive user account'],

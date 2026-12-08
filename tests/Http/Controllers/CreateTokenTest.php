@@ -56,7 +56,7 @@ it('throws validation exception for invalid admin credentials', function(bool $i
     ])],
 ]);
 
-it('throws validation exception for inactive user', function(bool $isAdmin, Model $model): void {
+it('throws validation exception for inactive user', function(bool $isAdmin, Model $model, string $message): void {
     $response = $this->post(route('igniter.api.token.create'), [
         'email' => $model->email,
         'password' => 'password',
@@ -67,14 +67,14 @@ it('throws validation exception for inactive user', function(bool $isAdmin, Mode
 
     $response->assertStatus(422)
         ->assertJsonValidationErrors('email')
-        ->assertJsonFragment(['Inactive user account']);
+        ->assertJsonFragment([$message]);
 })->with([
-    [true, fn() => User::factory()->superUser()->create([
+    'staff' => [true, fn() => User::factory()->superUser()->create([
         'is_activated' => false,
-    ])],
-    [false, fn() => Customer::factory()->create([
+    ]), 'Inactive user account'],
+    'customer awaiting approval' => [false, fn() => Customer::factory()->create([
         'is_activated' => false,
-    ])],
+    ]), 'Your account is awaiting approval. You can sign in once the site administrator approves it.'],
 ]);
 
 it('rejects staff abilities for customer tokens', function(): void {
@@ -244,4 +244,20 @@ it('does not create a token with a false password for a customer whose password 
     expect(Token::where('tokenable_type', $customer->getMorphClass())
         ->where('tokenable_id', $customer->getKey())
         ->exists())->toBeFalse();
+});
+
+it('does not create a token for a customer whose email address is not verified', function(): void {
+    $customer = Customer::factory()->create(['is_activated' => true, 'email_verified_at' => null]);
+
+    $this->post(route('igniter.api.token.create'), [
+        'email' => $customer->email,
+        'password' => 'password',
+        'device_name' => 'device',
+        'abilities' => ['*'],
+    ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('email')
+        ->assertJsonFragment([lang('igniter.user::default.login.alert_email_not_verified')]);
+
+    expect(Token::where('tokenable_id', $customer->getKey())->exists())->toBeFalse();
 });
