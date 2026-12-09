@@ -844,3 +844,144 @@ it('keeps staff supplied order prices', function(): void {
 
     expect((float)Order::find($response->json('data.id'))->order_total)->toBe(5.0);
 });
+
+function customerAddressOrderPayload(Location $location, array $data = []): array
+{
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    return array_merge([
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => Location::DELIVERY,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ], $data);
+}
+
+it('does not let a customer use another customer address on an order', function(string $orderType): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $otherAddress = Address::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload($location, [
+        'order_type' => $orderType,
+        'address_id' => $otherAddress->getKey(),
+    ]));
+
+    if ($orderType === Location::DELIVERY) {
+        $response->assertUnprocessable()->assertJsonValidationErrors(['address_id']);
+        expect(Order::where('address_id', $otherAddress->getKey())->exists())->toBeFalse();
+
+        return;
+    }
+
+    $response->assertCreated()
+        ->assertJsonPath('data.attributes.address_id', null)
+        ->assertJsonPath('data.attributes.formatted_address', null);
+})->with([
+    'delivery' => [Location::DELIVERY],
+    'collection' => [Location::COLLECTION],
+]);
+
+it('lets a customer use their own saved address on a delivery order', function(): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $address = Address::factory()->create(['customer_id' => $customer->getKey()]);
+    $addressCount = Address::count();
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create(), [
+        'address_id' => $address->getKey(),
+        'address' => ['address_1' => '1 Ignored St'],
+    ]))->assertCreated();
+
+    expect(Order::find($response->json('data.id'))->address_id)->toBe($address->getKey())
+        ->and(Address::count())->toBe($addressCount);
+});
+
+it('creates the delivery address for the customer from the submitted fields', function(): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create(), [
+        'address' => [
+            'address_1' => '1 New St',
+            'city' => 'Test City',
+            'postcode' => '12345',
+            'customer_id' => Customer::factory()->create()->getKey(),
+        ],
+    ]))->assertCreated();
+
+    $address = Order::find($response->json('data.id'))->address;
+
+    expect($address)->toBeInstanceOf(Address::class)
+        ->and($address->customer_id)->toBe($customer->getKey())
+        ->and($address->address_1)->toBe('1 New St')
+        ->and($customer->fresh()->address_id)->toBe($address->getKey());
+});
+
+it('requires an address on a customer delivery order', function(): void {
+    Payment::syncAll();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create()))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['address', 'address.address_1']);
+
+    expect(Order::count())->toBe($orderCount);
+});
+
+it('lets staff set any address on an order', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $address = Address::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'payment' => 'cod',
+        'order_type' => Location::DELIVERY,
+        'address_id' => $address->getKey(),
+        'address' => ['address_1' => '1 Staff St'],
+    ])->assertCreated();
+
+    expect(Order::find($response->json('data.id'))->address_id)->toBe($address->getKey());
+});
+
+it('requires a payment method the location accepts on a customer order', function(?string $payment, bool $restrictToOther): void {
+    Payment::syncAll();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    if ($restrictToOther) {
+        $location->settings()->create(['item' => 'checkout', 'data' => ['payments' => ['stripe']]]);
+    }
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), array_filter(customerAddressOrderPayload($location, [
+        'order_type' => Location::COLLECTION,
+        'payment' => $payment,
+    ])))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['payment']);
+
+    expect(Order::count())->toBe($orderCount);
+})->with([
+    'missing' => [null, false],
+    'unknown' => ['doesnotexist', false],
+    'not accepted at the location' => ['cod', true],
+]);

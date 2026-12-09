@@ -16,6 +16,9 @@ use Igniter\Api\Http\Actions\RestController;
 use Igniter\Cart\Classes\StatusWorkflowManager;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Exception\ApplicationException;
+use Igniter\Local\Models\Location;
+use Igniter\User\Models\Address;
+use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -217,6 +220,38 @@ class Orders extends ApiController
         } catch (ApplicationException $ex) {
             throw new ValidationHttpException(['order_menus' => [$ex->getMessage()]], $ex);
         }
+
+        if ($this->user() instanceof Customer) {
+            $model->address_id = $this->resolveCustomerOrderAddressId($this->user());
+        }
+    }
+
+    /**
+     * A customer's delivery order uses their own saved address (OrderRequest checks the
+     * owner) or a new address created for them from the submitted fields, which also
+     * becomes their default address, as at checkout. Other order types have no address.
+     */
+    protected function resolveCustomerOrderAddressId(Customer $customer): ?int
+    {
+        if (request()->input('order_type') !== Location::DELIVERY) {
+            return null;
+        }
+
+        if (request()->filled('address_id')) {
+            return request()->integer('address_id');
+        }
+
+        $address = Address::create(array_merge(
+            array_only((array)request()->input('address', []), ['address_1', 'address_2', 'city', 'state', 'postcode', 'country_id']),
+            ['customer_id' => $customer->getKey()],
+        ));
+
+        if ($customer->address_id != $address->getKey()) {
+            $customer->address_id = $address->getKey();
+            $customer->saveQuietly();
+        }
+
+        return $address->getKey();
     }
 
     public function restAfterSave($model): void

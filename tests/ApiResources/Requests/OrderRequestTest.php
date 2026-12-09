@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Igniter\Api\Tests\ApiResources\Requests;
 
 use Igniter\Api\ApiResources\Requests\OrderRequest;
+use Igniter\User\Models\Customer;
+use Igniter\User\Models\User;
+use Illuminate\Validation\Rules\Exists;
 
 it('returns correct attribute labels', function(): void {
     $request = new OrderRequest;
@@ -29,6 +32,7 @@ it('returns correct attribute labels', function(): void {
 
 it('returns correct validation rules', function(): void {
     $request = new OrderRequest;
+    $request->setUserResolver(fn(): User => new User);
     $request->setMethod('POST');
     $request->merge([
         'order_type' => 'delivery',
@@ -67,4 +71,23 @@ it('returns correct validation rules', function(): void {
         ->and($rules['order_totals'])->toContain('array')
         ->and($rules['status_id'])->toContain('integer')
         ->and($rules['is_processed'])->toContain('integer');
+});
+
+it('returns customer address and payment rules for a customer delivery order', function(): void {
+    $customer = Customer::factory()->create();
+    $request = new OrderRequest;
+    $request->setUserResolver(fn(): Customer => $customer);
+    $request->setMethod('POST');
+    $request->merge([
+        'order_type' => 'delivery',
+    ]);
+
+    $rules = $request->rules();
+
+    expect($rules['payment'])->toContain('required', 'alpha_dash')
+        ->and($rules['payment'])->not->toContain('sometimes')
+        ->and($rules['address_id'])->toContain('nullable', 'integer')
+        ->and(collect($rules['address_id'])->first(fn($rule): bool => $rule instanceof Exists))->not->toBeNull()
+        ->and($rules['address'])->toContain('required_without:address_id', 'array')
+        ->and($rules['address.address_1'])->toContain('required_without:address_id', 'min:3', 'max:128');
 });

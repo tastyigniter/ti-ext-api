@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Requests;
 
+use Closure;
 use Igniter\Cart\Classes\CartManager;
+use Igniter\Cart\Models\Concerns\LocationAction;
+use Igniter\Local\Models\Location;
 use Igniter\System\Classes\FormRequest;
+use Igniter\User\Models\Address;
+use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
+use Illuminate\Validation\Rule;
 use Override;
 
 class OrderRequest extends FormRequest
@@ -61,7 +67,7 @@ class OrderRequest extends FormRequest
             $rules = array_merge($rules, $this->customerOrderRules());
         }
 
-        if ($this->input('order_type', 'collection') == 'delivery') {
+        if ($this->isDeliveryOrder()) {
             $rules['address_id'] = ['integer'];
             $rules['address.address_1'] = ['required', 'min:3', 'max:128'];
             $rules['address.address_2'] = ['sometimes', 'min:3', 'max:128'];
@@ -71,12 +77,28 @@ class OrderRequest extends FormRequest
             $rules['address.country_id'] = ['sometimes', 'required', 'integer'];
         }
 
+        // Customers may only use their own saved addresses, or send a new one, see Orders::restBeforeCreate().
+        if ($this->isDeliveryOrder() && $this->user() instanceof Customer) {
+            $rules['address_id'] = [
+                'nullable', 'integer',
+                Rule::exists(Address::class, 'address_id')->where('customer_id', $this->user()->getKey()),
+            ];
+            $rules['address'] = ['required_without:address_id', 'array'];
+            $rules['address.address_1'] = ['required_without:address_id', 'min:3', 'max:128'];
+        }
+
         return $rules;
+    }
+
+    protected function isDeliveryOrder(): bool
+    {
+        return $this->input('order_type', 'collection') == 'delivery';
     }
 
     protected function customerOrderRules(): array
     {
         return [
+            'payment' => ['required', 'alpha_dash', $this->paymentAvailableAtLocation(...)],
             'location_id' => ['required', 'integer'],
             'order_menus' => ['required', 'array', 'min:1'],
             'order_menus.*.id' => ['required', 'integer'],
@@ -94,7 +116,28 @@ class OrderRequest extends FormRequest
     }
 
     /**
+     * The payment must be one the order's location accepts, as at checkout.
+     * An unknown location is reported by the location_id rules instead.
+     */
+    protected function paymentAvailableAtLocation(string $attribute, mixed $value, Closure $fail): void
+    {
+        if (!is_numeric($locationId = $this->input('location_id'))) {
+            return;
+        }
+
+        $location = Location::find((int)$locationId);
+        if (!$location instanceof Location) {
+            return;
+        }
+
+        if (!(new LocationAction($location))->listAvailablePayments()->has($value)) {
+            $fail(lang('igniter.cart::default.checkout.error_inactive_payment'));
+        }
+    }
+
+    /**
      * Order lines are validated, but kept out of the repository payload.
+     * A customer's order address is set on the server, see Orders::restBeforeCreate().
      */
     #[Override]
     public function validationData()
@@ -105,6 +148,11 @@ class OrderRequest extends FormRequest
     #[Override]
     public function all($keys = null)
     {
-        return array_except(parent::all($keys), ['order_menus', 'order_totals', 'coupon', 'tip', 'tip_custom']);
+        $except = ['order_menus', 'order_totals', 'coupon', 'tip', 'tip_custom'];
+        if ($this->user() instanceof Customer) {
+            $except = array_merge($except, ['address_id', 'address']);
+        }
+
+        return array_except(parent::all($keys), $except);
     }
 }

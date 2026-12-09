@@ -26,6 +26,7 @@ class ReservationRepository extends AbstractRepository
         'status_updated_at',
         'processed',
         'hash',
+        'table_id',
         'assignee',
         'assignee_group',
         'status',

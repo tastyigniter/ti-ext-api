@@ -6,6 +6,7 @@ namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
 use Igniter\Local\Models\Location;
+use Igniter\Reservation\Models\DiningTable;
 use Igniter\Reservation\Models\Reservation;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
@@ -277,4 +278,46 @@ it('returns no assignee when a reservation is unassigned', function(): void {
             http_build_query(['include' => 'assignee,assignee_group']))
         ->assertOk()
         ->assertJsonMissingPath('included');
+});
+
+it('ignores the table id when a customer creates a reservation', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['reservations:*']);
+    $table = DiningTable::factory()->create();
+
+    $response = $this
+        ->post(route('igniter.api.reservations.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'reserve_date' => '2022-12-31',
+            'reserve_time' => '12:00',
+            'guest_num' => 2,
+            'location_id' => 1,
+            'table_id' => $table->getKey(),
+        ])
+        ->assertCreated();
+
+    expect(Reservation::find($response->json('data.id'))->table_id)->not->toBe($table->getKey());
+});
+
+it('keeps the table id when staff create a reservation', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['reservations:*']);
+    $table = DiningTable::factory()->create();
+
+    $response = $this
+        ->post(route('igniter.api.reservations.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'reserve_date' => '2022-12-31',
+            'reserve_time' => '12:00',
+            'guest_num' => 2,
+            'location_id' => 1,
+            'table_id' => $table->getKey(),
+        ])
+        ->assertCreated();
+
+    expect(Reservation::find($response->json('data.id'))->table_id)->toBe($table->getKey());
 });
