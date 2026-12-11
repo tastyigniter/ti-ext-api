@@ -985,3 +985,22 @@ it('requires a payment method the location accepts on a customer order', functio
     'unknown' => ['doesnotexist', false],
     'not accepted at the location' => ['cod', true],
 ]);
+
+it('rejects a customer order for an unknown location without a payment error', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => 999999,
+        'order_type' => Location::COLLECTION,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ])->assertUnprocessable();
+
+    expect($response->json('errors'))->not->toHaveKey('payment');
+    expect(Order::query()->count())->toBe(0);
+});

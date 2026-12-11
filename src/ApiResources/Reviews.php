@@ -80,10 +80,7 @@ class Reviews extends ApiController
 
     protected function findCustomerReviewable(Customer $customer, array $data): ?Model
     {
-        $modelClass = Review::$relatedSaleTypes[$data['reviewable_type']] ?? null;
-        if (!is_string($modelClass)) {
-            return null;
-        }
+        $modelClass = Review::$relatedSaleTypes[$data['reviewable_type']];
 
         /** @var Model|null $reviewable */
         $reviewable = $modelClass::query()
