@@ -19,9 +19,34 @@ class CustomerTransformer extends TransformerAbstract
         'reservations',
     ];
 
+    /**
+     * Customer attributes returned by the API. Credentials, reset and
+     * activation codes and the IP address are never included.
+     *
+     * @var array<int, string>
+     */
+    protected array $fields = [
+        'first_name',
+        'last_name',
+        'email',
+        'telephone',
+        'address_id',
+        'newsletter',
+        'customer_group_id',
+        'status',
+        'is_activated',
+        'activated_at',
+        'last_login',
+        'last_seen',
+        'invited_at',
+        'created_at',
+        'updated_at',
+        'full_name',
+    ];
+
     public function transform(Customer $customer): array
     {
-        return $this->mergesIdAttribute($customer);
+        return $this->mergesIdAttribute($customer, [], $this->fields);
     }
 
     public function includeAddresses(Customer $customer): Collection

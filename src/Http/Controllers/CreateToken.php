@@ -22,7 +22,7 @@ class CreateToken extends Controller
     {
         $request->validate([
             'email' => ['required', 'email:filter'],
-            'password' => 'required',
+            'password' => ['required', 'string', 'min:6', 'max:255'],
             'is_admin' => 'boolean',
             'device_name' => ['required', 'string', 'max:255'],
             'abilities.*' => 'regex:/^[a-zA-Z-_\*\.\:]+$/',
@@ -43,6 +43,18 @@ class CreateToken extends Controller
         if (!$user || !$auth->validateCredentials($user, $credentials)) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
+            ]);
+        }
+
+        if ($user instanceof Customer && !$user->hasVerifiedEmail()) {
+            throw ValidationException::withMessages([
+                'email' => [lang('igniter.user::default.login.alert_email_not_verified')],
+            ]);
+        }
+
+        if ($user instanceof Customer && !$user->is_activated) {
+            throw ValidationException::withMessages([
+                'email' => [lang('igniter.user::default.login.alert_account_not_approved')],
             ]);
         }
 

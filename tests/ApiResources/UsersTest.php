@@ -223,3 +223,173 @@ it('denies customers with staff abilities from accessing staff endpoints', funct
         ->assertForbidden();
 });
 
+it('hides super users from the list for non super staff', function(): void {
+    $staff = actingAsStaffManager();
+    $superUser = User::factory()->superUser()->create();
+
+    $ids = collect($this->get(route('igniter.api.users.index'))->assertOk()->json('data'))->pluck('id');
+
+    expect($ids)->toContain((string)$staff->getKey())
+        ->and($ids)->not->toContain((string)$superUser->getKey());
+});
+
+it('does not show a super user to non super staff', function(): void {
+    actingAsStaffManager();
+    $superUser = User::factory()->superUser()->create();
+
+    $this
+        ->get(route('igniter.api.users.show', [$superUser->getKey()]))
+        ->assertNotFound();
+});
+
+it('does not let non super staff update a super user', function(): void {
+    actingAsStaffManager();
+    $superUser = User::factory()->superUser()->create(['email' => 'owner@example.tld']);
+    $passwordHash = $superUser->password;
+
+    $this
+        ->put(route('igniter.api.users.update', [$superUser->getKey()]), [
+            'name' => 'Owner',
+            'email' => 'changed@example.tld',
+            'username' => 'owner',
+            'password' => 'Taken0ver!Pass',
+            'password_confirm' => 'Taken0ver!Pass',
+        ])
+        ->assertNotFound();
+
+    $superUser->refresh();
+    expect($superUser->email)->toBe('owner@example.tld')
+        ->and($superUser->password)->toBe($passwordHash);
+});
+
+it('does not let non super staff delete a super user', function(): void {
+    actingAsStaffManager();
+    $superUser = User::factory()->superUser()->create();
+
+    $this
+        ->delete(route('igniter.api.users.destroy', [$superUser->getKey()]))
+        ->assertNotFound();
+
+    expect(User::find($superUser->getKey()))->not->toBeNull();
+});
+
+it('ignores role and status changes by non super staff on their own account', function(): void {
+    $staff = actingAsStaffManager();
+    $roleId = $staff->user_role_id;
+    $adminRole = UserRole::factory()->create(['permissions' => ['Admin.Settings' => 1]]);
+
+    $this
+        ->put(route('igniter.api.users.update', [$staff->getKey()]), [
+            'name' => 'Renamed Staff',
+            'email' => $staff->email,
+            'username' => $staff->username,
+            'user_role_id' => $adminRole->getKey(),
+            'status' => false,
+            'super_user' => true,
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.attributes.name', 'Renamed Staff');
+
+    $staff->refresh();
+    expect($staff->user_role_id)->toBe($roleId)
+        ->and($staff->status)->toBeTrue()
+        ->and($staff->isSuperUser())->toBeFalse();
+});
+
+it('ignores role and status when non super staff create a user', function(): void {
+    actingAsStaffManager();
+    $adminRole = UserRole::factory()->create(['permissions' => ['Admin.Settings' => 1]]);
+
+    $this
+        ->post(route('igniter.api.users.store'), [
+            'name' => 'New Staff',
+            'email' => 'newstaff@example.tld',
+            'username' => 'newstaff',
+            'password' => 'New@Password123!',
+            'password_confirm' => 'New@Password123!',
+            'user_role_id' => $adminRole->getKey(),
+            'status' => true,
+            'super_user' => true,
+            'send_invite' => false,
+        ])
+        ->assertCreated();
+
+    $created = User::firstWhere('email', 'newstaff@example.tld');
+    expect($created->user_role_id)->toBeNull()
+        ->and($created->isSuperUser())->toBeFalse();
+});
+
+it('lets non super staff update other non super staff', function(): void {
+    actingAsStaffManager();
+    $user = User::factory()->create();
+
+    $this
+        ->put(route('igniter.api.users.update', [$user->getKey()]), [
+            'name' => 'Updated Staff',
+            'email' => $user->email,
+            'username' => $user->username,
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.attributes.name', 'Updated Staff');
+});
+
+it('lets super users manage super users and assign roles', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['staff:*']);
+    $otherSuperUser = User::factory()->superUser()->create();
+    $role = UserRole::factory()->create();
+
+    $ids = collect($this->get(route('igniter.api.users.index'))->assertOk()->json('data'))->pluck('id');
+    expect($ids)->toContain((string)$otherSuperUser->getKey());
+
+    $this
+        ->get(route('igniter.api.users.show', [$otherSuperUser->getKey()]))
+        ->assertOk();
+
+    $this
+        ->put(route('igniter.api.users.update', [$otherSuperUser->getKey()]), [
+            'name' => 'Other Owner',
+            'email' => 'other-owner@example.tld',
+            'username' => 'otherowner',
+            'user_role_id' => $role->getKey(),
+            'status' => false,
+        ])
+        ->assertOk();
+
+    $otherSuperUser->refresh();
+    expect($otherSuperUser->email)->toBe('other-owner@example.tld')
+        ->and($otherSuperUser->user_role_id)->toBe($role->getKey())
+        ->and($otherSuperUser->status)->toBeFalse();
+
+    $this
+        ->post(route('igniter.api.users.store'), [
+            'name' => 'Role Staff',
+            'email' => 'rolestaff@example.tld',
+            'username' => 'rolestaff',
+            'password' => 'New@Password123!',
+            'password_confirm' => 'New@Password123!',
+            'user_role_id' => $role->getKey(),
+            'status' => true,
+            'send_invite' => false,
+        ])
+        ->assertCreated();
+
+    expect(User::firstWhere('email', 'rolestaff@example.tld')->user_role_id)->toBe($role->getKey());
+
+    $this
+        ->delete(route('igniter.api.users.destroy', [$otherSuperUser->getKey()]))
+        ->assertStatus(204);
+
+    expect(User::find($otherSuperUser->getKey()))->toBeNull();
+});
+
+function actingAsStaffManager(): User
+{
+    $role = UserRole::factory()->create([
+        'permissions' => ['Admin.Staffs' => 1, 'Admin.DeleteStaffs' => 1],
+    ]);
+    $staff = User::factory()->for($role, 'role')->create(['status' => true, 'is_activated' => true]);
+
+    Sanctum::actingAs($staff, ['staff:*']);
+
+    return $staff;
+}

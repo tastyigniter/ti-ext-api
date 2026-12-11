@@ -6,6 +6,7 @@ namespace Igniter\Api\ApiResources\Transformers;
 
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Reservation\Models\Reservation;
+use Igniter\User\Models\User;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
 use League\Fractal\TransformerAbstract;
@@ -50,13 +51,26 @@ class ReservationTransformer extends TransformerAbstract
         return $this->collection($reservation->status_history, new StatusHistoryTransformer, 'status_history');
     }
 
-    public function includeAssignee(Reservation $reservation): Item
+    public function includeAssignee(Reservation $reservation): ?Item
     {
+        if (!$this->requestedByStaff() || !$reservation->assignee) {
+            return null;
+        }
+
         return $this->item($reservation->assignee, new UserTransformer, 'assignee');
     }
 
-    public function includeAssigneeGroup(Reservation $reservation): Item
+    public function includeAssigneeGroup(Reservation $reservation): ?Item
     {
+        if (!$this->requestedByStaff() || !$reservation->assignee_group) {
+            return null;
+        }
+
         return $this->item($reservation->assignee_group, new UserGroupTransformer, 'assignee_group');
+    }
+
+    protected function requestedByStaff(): bool
+    {
+        return request()->user() instanceof User;
     }
 }

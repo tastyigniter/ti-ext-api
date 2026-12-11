@@ -6,6 +6,7 @@ namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
 use Igniter\Local\Models\Location;
+use Igniter\Reservation\Models\DiningTable;
 use Igniter\Reservation\Models\Reservation;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
@@ -220,4 +221,103 @@ it('deletes a reservation', function(): void {
     $this
         ->delete(route('igniter.api.reservations.destroy', [$reservation->getKey()]))
         ->assertStatus(204);
+});
+
+it('ignores staff-only reservation fields when a customer creates a reservation', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['reservations:*']);
+    $staff = User::factory()->superUser()->create();
+    $group = UserGroup::factory()->create();
+
+    $response = $this
+        ->post(route('igniter.api.reservations.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'reserve_date' => '2022-12-31',
+            'reserve_time' => '12:00',
+            'guest_num' => 2,
+            'location_id' => 1,
+            'assignee_id' => $staff->getKey(),
+            'assignee_group_id' => $group->getKey(),
+            'status_id' => 999,
+        ])
+        ->assertCreated();
+
+    $reservation = Reservation::find($response->json('data.id'));
+
+    expect($reservation->customer_id)->toBe($customer->getKey())
+        ->and($reservation->assignee_id)->toBeNull()
+        ->and($reservation->assignee_group_id)->toBeNull()
+        ->and($reservation->status_id)->not->toBe(999);
+});
+
+it('does not include the assignee or assignee group for customers', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['reservations:*']);
+    $staff = User::factory()->superUser()->create();
+    $reservation = Reservation::factory()->create(['customer_id' => $customer->getKey()]);
+    $reservation->assignee()->associate($staff);
+    $reservation->assignee_group()->associate(UserGroup::factory()->create());
+    $reservation->save();
+
+    $this
+        ->get(route('igniter.api.reservations.show', [$reservation->getKey()]).'?'.
+            http_build_query(['include' => 'assignee,assignee_group']))
+        ->assertOk()
+        ->assertJsonMissingPath('included')
+        ->assertJsonPath('data.relationships.assignee.data', null)
+        ->assertJsonPath('data.relationships.assignee_group.data', null);
+});
+
+it('returns no assignee when a reservation is unassigned', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['reservations:*']);
+    $reservation = Reservation::factory()->create(['assignee_id' => null, 'assignee_group_id' => null]);
+
+    $this
+        ->get(route('igniter.api.reservations.show', [$reservation->getKey()]).'?'.
+            http_build_query(['include' => 'assignee,assignee_group']))
+        ->assertOk()
+        ->assertJsonMissingPath('included');
+});
+
+it('ignores the table id when a customer creates a reservation', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['reservations:*']);
+    $table = DiningTable::factory()->create();
+
+    $response = $this
+        ->post(route('igniter.api.reservations.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'reserve_date' => '2022-12-31',
+            'reserve_time' => '12:00',
+            'guest_num' => 2,
+            'location_id' => 1,
+            'table_id' => $table->getKey(),
+        ])
+        ->assertCreated();
+
+    expect(Reservation::find($response->json('data.id'))->table_id)->not->toBe($table->getKey());
+});
+
+it('keeps the table id when staff create a reservation', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['reservations:*']);
+    $table = DiningTable::factory()->create();
+
+    $response = $this
+        ->post(route('igniter.api.reservations.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'reserve_date' => '2022-12-31',
+            'reserve_time' => '12:00',
+            'guest_num' => 2,
+            'location_id' => 1,
+            'table_id' => $table->getKey(),
+        ])
+        ->assertCreated();
+
+    expect(Reservation::find($response->json('data.id'))->table_id)->toBe($table->getKey());
 });

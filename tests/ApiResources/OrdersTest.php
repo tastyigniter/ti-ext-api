@@ -6,6 +6,8 @@ namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
 use Igniter\Cart\Models\Menu;
+use Igniter\Cart\Models\MenuOption;
+use Igniter\Cart\Models\MenuOptionValue;
 use Igniter\Cart\Models\Order;
 use Igniter\Local\Models\Location;
 use Igniter\PayRegister\Models\Payment;
@@ -563,4 +565,442 @@ it('returns 404 when accepting an order with a non-numeric id', function(): void
     Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
 
     $this->postJson(route('igniter.api.orders.accept', ['abc']))->assertNotFound();
+});
+
+it('ignores staff-only order fields when a customer creates an order', function(): void {
+    Mail::fake();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->superUser()->create();
+    $group = UserGroup::factory()->create();
+    $status = Status::isForOrder()->get()->last();
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    $response = $this
+        ->post(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'payment' => 'cod',
+            'location_id' => $location->getKey(),
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+            'assignee_id' => $staff->getKey(),
+            'assignee_group_id' => $group->getKey(),
+            'status_id' => $status->getKey(),
+            'processed' => true,
+            'hash' => 'chosen-hash',
+        ])
+        ->assertCreated();
+
+    $order = Order::find($response->json('data.id'));
+
+    expect($order->customer_id)->toBe($customer->getKey())
+        ->and($order->assignee_id)->toBeNull()
+        ->and($order->assignee_group_id)->toBeNull()
+        ->and($order->status_id)->not->toBe($status->getKey())
+        ->and((bool)$order->processed)->toBeFalse()
+        ->and($order->hash)->not->toBe('chosen-hash');
+});
+
+it('ignores staff-only order fields and nested staff records when a customer updates an order', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->create(['email' => 'staff@domain.tld']);
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    $order->assignee()->associate($staff)->save();
+    $otherStaff = User::factory()->superUser()->create();
+    $passwordHash = $staff->fresh()->password;
+
+    $this
+        ->put(route('igniter.api.orders.update', [$order->getKey()]), [
+            'assignee_id' => $otherStaff->getKey(),
+            'assignee' => ['email' => 'attacker@domain.tld', 'password' => 'Pa$$w0rd!!!'],
+            'location' => ['location_name' => 'Changed'],
+        ])
+        ->assertOk();
+
+    $staff = $staff->fresh();
+
+    expect($order->fresh()->assignee_id)->toBe($staff->getKey())
+        ->and($staff->email)->toBe('staff@domain.tld')
+        ->and($staff->password)->toBe($passwordHash)
+        ->and($order->location->fresh()->location_name)->not->toBe('Changed');
+});
+
+it('does not include the assignee or assignee group for customers', function(): void {
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $staff = User::factory()->superUser()->create();
+    $staff->resetPassword();
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    $order->assignee()->associate($staff);
+    $order->assignee_group()->associate(UserGroup::factory()->create());
+    $order->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'assignee,assignee_group']))
+        ->assertOk()
+        ->assertJsonMissingPath('included')
+        ->assertJsonPath('data.relationships.assignee.data', null)
+        ->assertJsonPath('data.relationships.assignee_group.data', null);
+
+    expect($response->getContent())
+        ->not->toContain('reset_code')
+        ->not->toContain($staff->email);
+});
+
+it('does not expose staff credentials or reset codes in the assignee include', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $assignee = User::factory()->create();
+    $assignee->resetPassword();
+    $assignee->getActivationCode();
+    $order = Order::factory()->create();
+    $order->assignee()->associate($assignee)->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'assignee']))
+        ->assertOk()
+        ->assertJsonPath('included.0.id', (string)$assignee->getKey())
+        ->assertJsonPath('included.0.attributes.email', $assignee->email);
+
+    expect($response->json('included.0.attributes'))->not->toHaveKeys([
+        'password', 'remember_token', 'reset_code', 'reset_time', 'activation_code',
+    ]);
+});
+
+it('does not expose customer credentials or reset codes in the customer include', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $orderCustomer = Customer::factory()->create();
+    $orderCustomer->resetPassword();
+    $orderCustomer->getActivationCode();
+    $order = Order::factory()->create();
+    $order->customer()->associate($orderCustomer)->save();
+
+    $response = $this
+        ->get(route('igniter.api.orders.show', [$order->getKey()]).'?'.
+            http_build_query(['include' => 'customer']))
+        ->assertOk()
+        ->assertJsonPath('included.0.attributes.email', $orderCustomer->email);
+
+    expect($response->json('included.0.attributes'))->not->toHaveKeys([
+        'password', 'remember_token', 'reset_code', 'reset_time', 'activation_code', 'ip_address',
+    ]);
+});
+
+it('does not let a customer set order prices when creating an order', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+
+    $response = $this
+        ->post(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'telephone' => '1234567890',
+            'payment' => 'cod',
+            'location_id' => $location->getKey(),
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [
+                [
+                    'id' => $menu->getKey(),
+                    'name' => 'foo',
+                    'qty' => 1,
+                    'price' => '0.01',
+                    'subtotal' => '0.01',
+                    'comment' => '',
+                    'options' => [],
+                ],
+            ],
+            'order_totals' => [
+                ['code' => 'subtotal', 'title' => 'Subtotal', 'value' => '0.01', 'priority' => 0, 'is_summable' => false],
+                ['code' => 'total', 'title' => 'Total', 'value' => '0.01', 'priority' => 999, 'is_summable' => false],
+            ],
+        ])
+        ->assertCreated();
+
+    $order = Order::find($response->json('data.id'));
+
+    $orderMenu = $order->menus()->first();
+    $totals = $order->totals()->pluck('value', 'code');
+
+    expect((float)$order->order_total)->toBe(12.0)
+        ->and((float)$orderMenu->price)->toBe(12.0)
+        ->and((float)$orderMenu->subtotal)->toBe(12.0)
+        ->and((float)$totals['subtotal'])->toBe(12.0)
+        ->and((float)$totals['total'])->toBe(12.0);
+});
+
+it('prices customer order options from the menu', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+    $option = MenuOption::factory()->create(['display_type' => 'quantity']);
+    $menuOption = $menu->menu_options()->create(['option_id' => $option->getKey()]);
+    $optionValue = MenuOptionValue::factory()->create(['option_id' => $option->getKey(), 'price' => 2]);
+    $menuOptionValue = $menuOption->menu_option_values()->create(['option_value_id' => $optionValue->getKey()]);
+
+    $response = $this
+        ->post(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'payment' => 'cod',
+            'location_id' => $location->getKey(),
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [[
+                'id' => $menu->getKey(),
+                'qty' => 2,
+                'price' => '0.01',
+                'options' => [[
+                    'id' => $menuOption->getKey(),
+                    'values' => [['id' => $menuOptionValue->getKey(), 'qty' => 3, 'price' => '0']],
+                ]],
+            ]],
+        ])
+        ->assertCreated();
+
+    $order = Order::find($response->json('data.id'));
+    $orderOption = $order->menu_options()->first();
+
+    expect((float)$order->order_total)->toBe(32.0)
+        ->and($order->total_items)->toBe(2)
+        ->and((float)$orderOption->order_option_price)->toBe(2.0)
+        ->and($orderOption->quantity)->toBe(3);
+});
+
+it('rejects a customer order with an unavailable menu item without saving it', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12, 'menu_status' => false]);
+    $orderCount = Order::count();
+
+    $this
+        ->postJson(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'payment' => 'cod',
+            'location_id' => $location->getKey(),
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+        ])
+        ->assertUnprocessable();
+
+    expect(Order::count())->toBe($orderCount);
+});
+
+it('requires location and order lines for customer orders', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+
+    $this
+        ->postJson(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'payment' => 'cod',
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [['qty' => 0]],
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['location_id', 'order_menus.0.id', 'order_menus.0.qty']);
+});
+
+it('keeps staff supplied order prices', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+
+    $response = $this
+        ->post(route('igniter.api.orders.store'), [
+            'first_name' => 'Test',
+            'last_name' => 'User',
+            'email' => 'test-user@domain.tld',
+            'payment' => 'cod',
+            'order_type' => Location::COLLECTION,
+            'order_menus' => [[
+                'id' => $menu->getKey(),
+                'name' => 'foo',
+                'qty' => 1,
+                'price' => '5.00',
+                'subtotal' => '5.00',
+                'comment' => '',
+                'options' => [],
+            ]],
+            'order_totals' => [
+                ['code' => 'subtotal', 'title' => 'Subtotal', 'value' => '5.00', 'priority' => 0, 'is_summable' => false],
+                ['code' => 'total', 'title' => 'Total', 'value' => '5.00', 'priority' => 999, 'is_summable' => false],
+            ],
+        ])
+        ->assertCreated();
+
+    expect((float)Order::find($response->json('data.id'))->order_total)->toBe(5.0);
+});
+
+function customerAddressOrderPayload(Location $location, array $data = []): array
+{
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    return array_merge([
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => Location::DELIVERY,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ], $data);
+}
+
+it('does not let a customer use another customer address on an order', function(string $orderType): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $otherAddress = Address::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload($location, [
+        'order_type' => $orderType,
+        'address_id' => $otherAddress->getKey(),
+    ]));
+
+    if ($orderType === Location::DELIVERY) {
+        $response->assertUnprocessable()->assertJsonValidationErrors(['address_id']);
+        expect(Order::where('address_id', $otherAddress->getKey())->exists())->toBeFalse();
+
+        return;
+    }
+
+    $response->assertCreated()
+        ->assertJsonPath('data.attributes.address_id', null)
+        ->assertJsonPath('data.attributes.formatted_address', null);
+})->with([
+    'delivery' => [Location::DELIVERY],
+    'collection' => [Location::COLLECTION],
+]);
+
+it('lets a customer use their own saved address on a delivery order', function(): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $address = Address::factory()->create(['customer_id' => $customer->getKey()]);
+    $addressCount = Address::count();
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create(), [
+        'address_id' => $address->getKey(),
+        'address' => ['address_1' => '1 Ignored St'],
+    ]))->assertCreated();
+
+    expect(Order::find($response->json('data.id'))->address_id)->toBe($address->getKey())
+        ->and(Address::count())->toBe($addressCount);
+});
+
+it('creates the delivery address for the customer from the submitted fields', function(): void {
+    Mail::fake();
+    Payment::syncAll();
+
+    $customer = Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create(), [
+        'address' => [
+            'address_1' => '1 New St',
+            'city' => 'Test City',
+            'postcode' => '12345',
+            'customer_id' => Customer::factory()->create()->getKey(),
+        ],
+    ]))->assertCreated();
+
+    $address = Order::find($response->json('data.id'))->address;
+
+    expect($address)->toBeInstanceOf(Address::class)
+        ->and($address->customer_id)->toBe($customer->getKey())
+        ->and($address->address_1)->toBe('1 New St')
+        ->and($customer->fresh()->address_id)->toBe($address->getKey());
+});
+
+it('requires an address on a customer delivery order', function(): void {
+    Payment::syncAll();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerAddressOrderPayload(Location::factory()->create()))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['address', 'address.address_1']);
+
+    expect(Order::count())->toBe($orderCount);
+});
+
+it('lets staff set any address on an order', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $address = Address::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'payment' => 'cod',
+        'order_type' => Location::DELIVERY,
+        'address_id' => $address->getKey(),
+        'address' => ['address_1' => '1 Staff St'],
+    ])->assertCreated();
+
+    expect(Order::find($response->json('data.id'))->address_id)->toBe($address->getKey());
+});
+
+it('requires a payment method the location accepts on a customer order', function(?string $payment, bool $restrictToOther): void {
+    Payment::syncAll();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    if ($restrictToOther) {
+        $location->settings()->create(['item' => 'checkout', 'data' => ['payments' => ['stripe']]]);
+    }
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), array_filter(customerAddressOrderPayload($location, [
+        'order_type' => Location::COLLECTION,
+        'payment' => $payment,
+    ])))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['payment']);
+
+    expect(Order::count())->toBe($orderCount);
+})->with([
+    'missing' => [null, false],
+    'unknown' => ['doesnotexist', false],
+    'not accepted at the location' => ['cod', true],
+]);
+
+it('rejects a customer order for an unknown location without a payment error', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    $response = $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => 999999,
+        'order_type' => Location::COLLECTION,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ])->assertUnprocessable();
+
+    expect($response->json('errors'))->not->toHaveKey('payment');
+    expect(Order::query()->count())->toBe(0);
 });

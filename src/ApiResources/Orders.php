@@ -11,10 +11,14 @@ use Igniter\Api\ApiResources\Requests\StatusRequest;
 use Igniter\Api\ApiResources\Transformers\OrderTransformer;
 use Igniter\Api\Classes\ApiController;
 use Igniter\Api\Classes\OrderTotalsCalculator;
+use Igniter\Api\Exceptions\ValidationHttpException;
 use Igniter\Api\Http\Actions\RestController;
 use Igniter\Cart\Classes\StatusWorkflowManager;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Exception\ApplicationException;
+use Igniter\Local\Models\Location;
+use Igniter\User\Models\Address;
+use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -48,6 +52,13 @@ class Orders extends ApiController
     ];
 
     protected string|array $requiredAbilities = ['orders:*'];
+
+    /**
+     * Server-side priced lines and totals for a customer order, see restBeforeCreate().
+     *
+     * @var array{order_total: float, order_menus: list<array<string, mixed>>, order_totals: list<array<string, mixed>>}|null
+     */
+    protected ?array $customerOrderTotals = null;
 
     public function updateStatus(StatusRequest $request, int $orderId): Response
     {
@@ -184,9 +195,76 @@ class Orders extends ApiController
         ];
     }
 
+    /**
+     * Customers may not set prices: their order lines and totals are rebuilt from
+     * the menu, options, coupon and tip before the order is saved, and a line that
+     * cannot be ordered rejects the whole request.
+     */
+    public function restBeforeCreate($model): void
+    {
+        $this->customerOrderTotals = null;
+
+        if ($this->user() instanceof User) {
+            return;
+        }
+
+        try {
+            $this->customerOrderTotals = resolve(OrderTotalsCalculator::class)->calculate(
+                request()->integer('location_id'),
+                request()->string('order_type')->toString(),
+                (array)request()->input('order_menus', []),
+                request()->filled('coupon') ? request()->string('coupon')->toString() : null,
+                request()->filled('tip') ? (float)request()->input('tip') : null,
+                request()->boolean('tip_custom'),
+            );
+        } catch (ApplicationException $ex) {
+            throw new ValidationHttpException(['order_menus' => [$ex->getMessage()]], $ex);
+        }
+
+        if ($this->user() instanceof Customer) {
+            $model->address_id = $this->resolveCustomerOrderAddressId($this->user());
+        }
+    }
+
+    /**
+     * A customer's delivery order uses their own saved address (OrderRequest checks the
+     * owner) or a new address created for them from the submitted fields, which also
+     * becomes their default address, as at checkout. Other order types have no address.
+     */
+    protected function resolveCustomerOrderAddressId(Customer $customer): ?int
+    {
+        if (request()->input('order_type') !== Location::DELIVERY) {
+            return null;
+        }
+
+        if (request()->filled('address_id')) {
+            return request()->integer('address_id');
+        }
+
+        $address = Address::create(array_merge(
+            array_only((array)request()->input('address', []), ['address_1', 'address_2', 'city', 'state', 'postcode', 'country_id']),
+            ['customer_id' => $customer->getKey()],
+        ));
+
+        if ($customer->address_id != $address->getKey()) {
+            $customer->address_id = $address->getKey();
+            $customer->saveQuietly();
+        }
+
+        return $address->getKey();
+    }
+
     public function restAfterSave($model): void
     {
-        if ($orderMenus = (array)request()->input('order_menus', [])) {
+        if ($this->user() instanceof User) {
+            $orderMenus = (array)request()->input('order_menus', []);
+            $orderTotals = (array)request()->input('order_totals', []);
+        } else {
+            $orderMenus = $this->customerOrderTotals['order_menus'] ?? [];
+            $orderTotals = $this->customerOrderTotals['order_totals'] ?? [];
+        }
+
+        if ($orderMenus !== []) {
             $model->addOrderMenus(json_decode(json_encode($orderMenus)));
 
             $total_items = 0;
@@ -197,8 +275,13 @@ class Orders extends ApiController
             $model->total_items = $total_items;
         }
 
-        if ($orderTotals = (array)request()->input('order_totals', [])) {
+        if ($orderTotals !== []) {
             $model->addOrderTotals(json_decode(json_encode($orderTotals), true));
+        }
+
+        // Order status and payment state are staff actions.
+        if (!$this->user() instanceof User) {
+            return;
         }
 
         if ($orderStatus = request()->input('status_id', false)) {

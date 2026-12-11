@@ -60,6 +60,10 @@ return [
         'label_customer_id' => 'Customer ID',
     ],
 
+    'reviews' => [
+        'alert_reviewable_not_found' => 'The order or reservation to review was not found.',
+    ],
+
     'qr_login' => [
         'label' => 'OrderPoint login',
         'help' => 'Generate a one-time QR code for TastyIgniter OrderPoint. Scan it on the sign-in screen to sign in without typing your restaurant URL, email, or password.',

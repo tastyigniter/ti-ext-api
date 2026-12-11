@@ -11,6 +11,7 @@ use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Igniter\User\Models\UserRole;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 beforeEach(function(): void {
@@ -55,7 +56,7 @@ it('throws validation exception for invalid admin credentials', function(bool $i
     ])],
 ]);
 
-it('throws validation exception for inactive user', function(bool $isAdmin, Model $model): void {
+it('throws validation exception for inactive user', function(bool $isAdmin, Model $model, string $message): void {
     $response = $this->post(route('igniter.api.token.create'), [
         'email' => $model->email,
         'password' => 'password',
@@ -66,14 +67,14 @@ it('throws validation exception for inactive user', function(bool $isAdmin, Mode
 
     $response->assertStatus(422)
         ->assertJsonValidationErrors('email')
-        ->assertJsonFragment(['Inactive user account']);
+        ->assertJsonFragment([$message]);
 })->with([
-    [true, fn() => User::factory()->superUser()->create([
+    'staff' => [true, fn() => User::factory()->superUser()->create([
         'is_activated' => false,
-    ])],
-    [false, fn() => Customer::factory()->create([
+    ]), 'Inactive user account'],
+    'customer awaiting approval' => [false, fn() => Customer::factory()->create([
         'is_activated' => false,
-    ])],
+    ]), 'Your account is awaiting approval. You can sign in once the site administrator approves it.'],
 ]);
 
 it('rejects staff abilities for customer tokens', function(): void {
@@ -205,4 +206,58 @@ it('lets a beforeCreateToken listener refuse the token', function(): void {
 
     expect(Token::where('tokenable_id', $user->getKey())->where('tokenable_type', $user->getMorphClass())->exists())
         ->toBeFalse();
+});
+
+it('rejects a password that is not a string of 6 to 255 characters', function(bool $isAdmin, Model $model, mixed $password): void {
+    $this->postJson(route('igniter.api.token.create'), [
+        'email' => $model->email,
+        'password' => $password,
+        'is_admin' => $isAdmin,
+        'device_name' => 'device',
+    ])->assertStatus(422)->assertJsonValidationErrors('password');
+
+    expect(Token::where('tokenable_type', $model->getMorphClass())
+        ->where('tokenable_id', $model->getKey())
+        ->exists())->toBeFalse();
+})->with([
+    'admin' => [true, fn() => User::factory()->superUser()->create()],
+    'customer' => [false, fn() => Customer::factory()->create(['is_activated' => true])],
+])->with([
+    'false' => [false],
+    'true' => [true],
+    'integer' => [123456],
+    'array' => [['password']],
+    'too short' => ['pass'],
+    'too long' => [str_repeat('a', 256)],
+]);
+
+it('does not create a token with a false password for a customer whose password hash is empty', function(): void {
+    $customer = Customer::factory()->create(['is_activated' => true]);
+    $customer->forceFill(['password' => Hash::make('')])->save();
+
+    $this->postJson(route('igniter.api.token.create'), [
+        'email' => $customer->email,
+        'password' => false,
+        'device_name' => 'device',
+    ])->assertStatus(422);
+
+    expect(Token::where('tokenable_type', $customer->getMorphClass())
+        ->where('tokenable_id', $customer->getKey())
+        ->exists())->toBeFalse();
+});
+
+it('does not create a token for a customer whose email address is not verified', function(): void {
+    $customer = Customer::factory()->create(['is_activated' => true, 'email_verified_at' => null]);
+
+    $this->post(route('igniter.api.token.create'), [
+        'email' => $customer->email,
+        'password' => 'password',
+        'device_name' => 'device',
+        'abilities' => ['*'],
+    ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('email')
+        ->assertJsonFragment([lang('igniter.user::default.login.alert_email_not_verified')]);
+
+    expect(Token::where('tokenable_id', $customer->getKey())->exists())->toBeFalse();
 });

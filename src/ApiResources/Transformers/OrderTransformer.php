@@ -7,6 +7,7 @@ namespace Igniter\Api\ApiResources\Transformers;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Currency\Facades\Currency;
+use Igniter\User\Models\User;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
 use League\Fractal\TransformerAbstract;
@@ -69,11 +70,24 @@ class OrderTransformer extends TransformerAbstract
 
     public function includeAssignee(Order $order): ?Item
     {
-        return $order->assignee ? $this->item($order->assignee, new UserTransformer, 'assignee') : null;
+        if (!$this->requestedByStaff() || !$order->assignee) {
+            return null;
+        }
+
+        return $this->item($order->assignee, new UserTransformer, 'assignee');
     }
 
     public function includeAssigneeGroup(Order $order): ?Item
     {
-        return $order->assignee_group ? $this->item($order->assignee_group, new UserGroupTransformer, 'assignee_group') : null;
+        if (!$this->requestedByStaff() || !$order->assignee_group) {
+            return null;
+        }
+
+        return $this->item($order->assignee_group, new UserGroupTransformer, 'assignee_group');
+    }
+
+    protected function requestedByStaff(): bool
+    {
+        return request()->user() instanceof User;
     }
 }
