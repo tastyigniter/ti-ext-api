@@ -9,6 +9,7 @@ use Igniter\Cart\CartCondition;
 use Igniter\Cart\CartItem;
 use Igniter\Cart\Classes\CartConditionManager;
 use Igniter\Cart\Models\CartSettings;
+use Igniter\Cart\Models\Concerns\LocationAction;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuItemOption;
 use Igniter\Cart\Models\MenuItemOptionValue;
@@ -38,6 +39,13 @@ class OrderTotalsCalculator
     ): array {
         $location = LocationModel::query()->find($locationId);
         throw_unless($location instanceof LocationModel, new ApplicationException('Location not found.'));
+
+        // Order type codes are case-sensitive (`delivery`, not `Delivery`). An unknown or
+        // disabled type is refused here, as at checkout, before anything reads it.
+        $availableOrderType = (new LocationAction($location))->availableOrderTypes()->get($orderType);
+        throw_if(!$availableOrderType || $availableOrderType->isDisabled(), new ApplicationException(
+            sprintf(lang('igniter.local::default.alert_order_is_unavailable'), $orderType),
+        ));
 
         Location::setCurrent($location);
         Location::updateOrderType($orderType);

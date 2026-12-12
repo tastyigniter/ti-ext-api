@@ -19,6 +19,7 @@ use Igniter\Coupons\Models\Coupon;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\Local\Facades\Location as LocationFacade;
 use Igniter\Local\Models\Location;
+use Igniter\Local\Models\LocationSettings;
 use ReflectionMethod;
 
 it('skips disabled and empty cart conditions', function(): void {
@@ -342,4 +343,34 @@ it('ignores a tip when the tip condition cannot be resolved', function(): void {
     $calculator = new OrderTotalsCalculator;
     callProtectedMethod($calculator, 'applyTip', [$cart, 3.0, true]);
     callProtectedMethod($calculator, 'applyTip', [$cart, 3.0, false]);
+});
+
+it('rejects an order type the location does not offer', function(string $orderType): void {
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        $orderType,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+    ))->toThrow(ApplicationException::class, sprintf(lang('igniter.local::default.alert_order_is_unavailable'), $orderType));
+})->with([
+    'wrong case' => ['Delivery'],
+    'unknown code' => ['drive-thru'],
+]);
+
+it('rejects an order type the location has disabled', function(): void {
+    $location = Location::factory()->create();
+    LocationSettings::create([
+        'location_id' => $location->getKey(),
+        'item' => Location::COLLECTION,
+        'data' => ['is_enabled' => false],
+    ]);
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    expect(fn() => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+    ))->toThrow(ApplicationException::class);
 });

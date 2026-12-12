@@ -1004,3 +1004,22 @@ it('rejects a customer order for an unknown location without a payment error', f
     expect($response->json('errors'))->not->toHaveKey('payment');
     expect(Order::query()->count())->toBe(0);
 });
+
+it('returns 422, not a server error, for a customer order with a wrong-case order type', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => 'Delivery',
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ])->assertUnprocessable();
+
+    expect(Order::query()->count())->toBe(0);
+});
