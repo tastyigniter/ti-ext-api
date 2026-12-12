@@ -15,6 +15,7 @@ use Igniter\Api\Exceptions\ValidationHttpException;
 use Igniter\Api\Http\Actions\RestController;
 use Igniter\Cart\Classes\StatusWorkflowManager;
 use Igniter\Cart\Models\Order;
+use Igniter\Coupons\Models\CouponHistory;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\Local\Models\Location;
 use Igniter\User\Models\Address;
@@ -181,6 +182,7 @@ class Orders extends ApiController
                 isset($data['coupon']) ? (string)$data['coupon'] : null,
                 isset($data['tip']) ? (float)$data['tip'] : null,
                 (bool)($data['tip_custom'] ?? false),
+                $this->user() instanceof Customer ? $this->user() : null,
             );
         } catch (ApplicationException $ex) {
             return response()->json(['message' => $ex->getMessage()], 422);
@@ -216,6 +218,7 @@ class Orders extends ApiController
                 request()->filled('coupon') ? request()->string('coupon')->toString() : null,
                 request()->filled('tip') ? (float)request()->input('tip') : null,
                 request()->boolean('tip_custom'),
+                $this->user() instanceof Customer ? $this->user() : null,
             );
         } catch (ApplicationException $ex) {
             throw new ValidationHttpException(['order_menus' => [$ex->getMessage()]], $ex);
@@ -281,6 +284,8 @@ class Orders extends ApiController
 
         // Order status and payment state are staff actions.
         if (!$this->user() instanceof User) {
+            $this->logCustomerOrderCoupon($model);
+
             return;
         }
 
@@ -290,6 +295,33 @@ class Orders extends ApiController
 
         if (request()->input('processed', false)) {
             $model->markAsPaymentProcessed();
+        }
+    }
+
+    /**
+     * Records the coupon used on a customer order, as checkout does, so the coupon's
+     * redemption limits count it. The order is removed when the coupon has reached
+     * its limit by the time the order is saved.
+     */
+    protected function logCustomerOrderCoupon(Order $order): void
+    {
+        $couponCode = request()->filled('coupon') ? trim(request()->string('coupon')->toString()) : '';
+        if ($couponCode === '' || !class_exists(CouponHistory::class)) {
+            return;
+        }
+
+        $order->unsetRelation('totals');
+        $couponTotal = $order->getOrderTotals()->firstWhere('code', 'coupon');
+        if (!$couponTotal) {
+            return;
+        }
+
+        try {
+            CouponHistory::createHistory($couponTotal, $order, $couponCode);
+        } catch (ApplicationException $ex) {
+            $order->delete();
+
+            throw new ValidationHttpException(['coupon' => [$ex->getMessage()]], $ex);
         }
     }
 

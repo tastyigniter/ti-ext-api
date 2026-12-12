@@ -16,10 +16,12 @@ use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
 use Igniter\Cart\Models\MenuOptionValue;
 use Igniter\Coupons\Models\Coupon;
+use Igniter\Coupons\Models\CouponHistory;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\Local\Facades\Location as LocationFacade;
 use Igniter\Local\Models\Location;
 use Igniter\Local\Models\LocationSettings;
+use Igniter\User\Models\Customer;
 use ReflectionMethod;
 
 it('skips disabled and empty cart conditions', function(): void {
@@ -373,4 +375,38 @@ it('rejects an order type the location has disabled', function(): void {
         Location::COLLECTION,
         [['id' => $menu->getKey(), 'qty' => 1]],
     ))->toThrow(ApplicationException::class);
+});
+
+it('validates a coupon against the ordering customer redemptions', function(): void {
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 20]);
+    $customer = Customer::factory()->create();
+    $coupon = Coupon::factory()->create([
+        'code' => 'ONCE-EACH',
+        'type' => 'F',
+        'discount' => 2,
+        'min_total' => 0,
+        'status' => 1,
+        'validity' => 'forever',
+        'customer_redemptions' => 1,
+    ]);
+    CouponHistory::create([
+        'coupon_id' => $coupon->getKey(),
+        'order_id' => 0,
+        'customer_id' => $customer->getKey(),
+        'code' => $coupon->code,
+        'status' => 1,
+    ]);
+
+    $calculate = fn(?Customer $customer): array => resolve(OrderTotalsCalculator::class)->calculate(
+        (int)$location->getKey(),
+        Location::COLLECTION,
+        [['id' => $menu->getKey(), 'qty' => 1]],
+        'ONCE-EACH',
+        customer: $customer,
+    );
+
+    expect(fn(): array => $calculate($customer))
+        ->toThrow(ApplicationException::class, lang('igniter.cart::default.alert_coupon_maximum_reached'))
+        ->and(collect($calculate(Customer::factory()->create())['order_totals'])->pluck('code'))->toContain('coupon');
 });

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Api\Models\Token;
+use Igniter\Cart\Models\Order;
+use Igniter\Flame\Exception\ApplicationException;
+use Igniter\User\Actions\RegisterCustomer;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Laravel\Sanctum\Sanctum;
@@ -240,4 +243,31 @@ it('searches customers by name, email, and telephone', function(): void {
         ->assertOk()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', (string)$match->getKey());
+});
+
+it('resets email verification and revokes tokens when a customer changes their email address', function(): void {
+    $order = Order::factory()->create(['customer_id' => null, 'email' => 'victim@example.com']);
+    $customer = Customer::factory()->create(['email' => 'attacker@example.com', 'status' => true, 'is_activated' => true]);
+    $plainTextToken = Token::createToken($customer, 'device', ['customers:*'])->plainTextToken;
+    $code = $customer->generateEmailVerificationCode();
+
+    $this
+        ->withToken($plainTextToken)
+        ->patch(route('igniter.api.customers.update', [$customer->getKey()]), [
+            'first_name' => $customer->first_name,
+            'last_name' => $customer->last_name,
+            'email' => 'victim@example.com',
+            'newsletter' => false,
+        ])
+        ->assertOk();
+
+    $customer = $customer->fresh();
+    expect($customer->email)->toBe('victim@example.com')
+        ->and($customer->hasVerifiedEmail())->toBeFalse()
+        ->and($customer->activation_code)->toBeNull()
+        ->and($customer->tokens()->count())->toBe(0)
+        ->and($order->fresh()->customer_id)->toBeNull()
+        ->and(fn() => (new RegisterCustomer)->activate($code))->toThrow(ApplicationException::class)
+        ->and($customer->fresh()->hasVerifiedEmail())->toBeFalse()
+        ->and($order->fresh()->customer_id)->toBeNull();
 });

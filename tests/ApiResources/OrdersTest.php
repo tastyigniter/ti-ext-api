@@ -9,6 +9,8 @@ use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
 use Igniter\Cart\Models\MenuOptionValue;
 use Igniter\Cart\Models\Order;
+use Igniter\Coupons\Models\Coupon;
+use Igniter\Coupons\Models\CouponHistory;
 use Igniter\Local\Models\Location;
 use Igniter\PayRegister\Models\Payment;
 use Igniter\User\Models\Address;
@@ -1022,4 +1024,103 @@ it('returns 422, not a server error, for a customer order with a wrong-case orde
     ])->assertUnprocessable();
 
     expect(Order::query()->count())->toBe(0);
+});
+
+function customerCouponOrderPayload(Location $location, Menu $menu, string $coupon): array
+{
+    return [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => Location::COLLECTION,
+        'coupon' => $coupon,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ];
+}
+
+function createSingleUseCoupon(array $attributes = []): Coupon
+{
+    return Coupon::factory()->create(array_merge([
+        'code' => 'ONCE',
+        'type' => 'F',
+        'discount' => 2,
+        'min_total' => 0,
+        'status' => 1,
+        'validity' => 'forever',
+    ], $attributes));
+}
+
+it('records coupon history for the customer when a customer order uses a coupon', function(): void {
+    Mail::fake();
+
+    $customer = Customer::factory()->create();
+    Sanctum::actingAs($customer, ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['redemptions' => 1]);
+
+    $response = $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    $history = CouponHistory::where('order_id', $response->json('data.id'))->first();
+
+    expect($history)->not->toBeNull()
+        ->and($history->coupon_id)->toBe($coupon->getKey())
+        ->and($history->customer_id)->toBe($customer->getKey())
+        ->and((float)Order::find($response->json('data.id'))->order_total)->toBe(10.0);
+});
+
+it('rejects a second customer order with a single-use coupon without saving it', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['redemptions' => 1]);
+
+    $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('coupon');
+
+    expect(Order::count())->toBe($orderCount)
+        ->and(CouponHistory::where('coupon_id', $coupon->getKey())->count())->toBe(1);
+});
+
+it('rejects a customer order once the customer has used up their coupon redemptions', function(): void {
+    Mail::fake();
+
+    $customer = Customer::factory()->create();
+    Sanctum::actingAs($customer, ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['customer_redemptions' => 1]);
+    CouponHistory::create([
+        'coupon_id' => $coupon->getKey(),
+        'order_id' => Order::factory()->create(['customer_id' => $customer->getKey()])->getKey(),
+        'customer_id' => $customer->getKey(),
+        'code' => $coupon->code,
+        'status' => 1,
+    ]);
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertUnprocessable();
+
+    $this->postJson(route('igniter.api.orders.totals'), [
+        'location_id' => $location->getKey(),
+        'order_type' => Location::COLLECTION,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+        'coupon' => 'ONCE',
+    ])->assertUnprocessable();
+
+    expect(Order::count())->toBe($orderCount);
 });
