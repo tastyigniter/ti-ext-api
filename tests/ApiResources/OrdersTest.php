@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
+use Igniter\Api\Classes\OrderTotalsCalculator;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
 use Igniter\Cart\Models\MenuOptionValue;
@@ -1092,6 +1093,31 @@ it('rejects a second customer order with a single-use coupon without saving it',
 
     expect(Order::count())->toBe($orderCount)
         ->and(CouponHistory::where('coupon_id', $coupon->getKey())->count())->toBe(1);
+});
+
+it('records no coupon history when the order totals have no coupon line', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    createSingleUseCoupon(['redemptions' => 1]);
+
+    $calculator = mock(OrderTotalsCalculator::class);
+    $calculator->shouldReceive('calculate')->once()->andReturn([
+        'order_total' => 12.0,
+        'order_menus' => [],
+        'order_totals' => [
+            ['code' => 'subtotal', 'title' => 'Sub Total', 'value' => 12.0, 'priority' => 0, 'is_summable' => false],
+            ['code' => 'total', 'title' => 'Order Total', 'value' => 12.0, 'priority' => 999, 'is_summable' => false],
+        ],
+    ]);
+    app()->instance(OrderTotalsCalculator::class, $calculator);
+
+    $response = $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    expect(CouponHistory::where('order_id', $response->json('data.id'))->exists())->toBeFalse();
 });
 
 it('rejects a customer order once the customer has used up their coupon redemptions', function(): void {
