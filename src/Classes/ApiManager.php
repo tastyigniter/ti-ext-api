@@ -80,7 +80,7 @@ class ApiManager
             // their own routes and no authorization group, so staff get them with the resource's permission.
             $customActions = array_filter(
                 array_keys((array)($defaultProperties['restConfig']['actions'] ?? [])),
-                fn($action): bool => is_string($action) && Resource::isCustomAction($action),
+                fn(int|string $action): bool => is_string($action) && Resource::isCustomAction($action),
             );
 
             foreach (array_merge($resource->getAvailableActions(), $customActions) as $action) {
