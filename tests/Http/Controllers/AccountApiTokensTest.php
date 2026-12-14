@@ -98,7 +98,20 @@ it('lists only the abilities the user permissions allow', function(): void {
 
     $abilities = array_keys(resolve(ApiManager::class)->listTokenAbilities($user));
 
-    expect($abilities)->toEqualCanonicalizing(['app_settings:index', 'orders:index', 'orders:show', 'orders:store', 'orders:update']);
+    expect($abilities)->toEqualCanonicalizing([
+        'app_settings:index', 'orders:index', 'orders:show', 'orders:store', 'orders:update',
+        'orders:updateStatus', 'orders:accept', 'orders:reject', 'orders:totals',
+    ]);
+});
+
+it('gives staff tokens the custom order and reservation actions their permissions allow', function(): void {
+    $user = staffWithApiPermission(permissions: ['Admin.Orders']);
+
+    $abilities = resolve(ApiManager::class)->limitTokenAbilities($user, ['orders:*', 'reservations:*']);
+
+    expect($abilities)->toContain('orders:accept', 'orders:reject', 'orders:updateStatus', 'orders:totals')
+        ->not->toContain('reservations:updateStatus')
+        ->and(resolve(ApiManager::class)->listTokenAbilities($user)['orders:updateStatus'])->toBe('Orders: Update Status');
 });
 
 it('lists an action that needs its own permission only when the user has it', function(): void {

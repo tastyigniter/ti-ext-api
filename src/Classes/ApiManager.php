@@ -69,13 +69,21 @@ class ApiManager
                 continue;
             }
 
+            $defaultProperties = (new ReflectionClass($controller))->getDefaultProperties();
             $prefixes = array_unique(array_map(
                 fn(string $ability): string => Str::before($ability, ':'),
-                array_filter((array)((new ReflectionClass($controller))->getDefaultProperties()['requiredAbilities'] ?? []),
+                array_filter((array)($defaultProperties['requiredAbilities'] ?? []),
                     fn($ability): bool => is_string($ability) && $ability !== '' && $ability !== '*'),
             ));
 
-            foreach ($resource->getAvailableActions() as $action) {
+            // Actions the controller adds to the resource ones (orders:accept, reservations:updateStatus...) have
+            // their own routes and no authorization group, so staff get them with the resource's permission.
+            $customActions = array_filter(
+                array_keys((array)($defaultProperties['restConfig']['actions'] ?? [])),
+                fn($action): bool => is_string($action) && Resource::isCustomAction($action),
+            );
+
+            foreach (array_merge($resource->getAvailableActions(), $customActions) as $action) {
                 // Customer-only actions can't be used with staff tokens.
                 if ($resource->getActionAuthorization($action) === 'customer') {
                     continue;
