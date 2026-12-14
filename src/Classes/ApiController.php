@@ -59,7 +59,11 @@ class ApiController extends Controller
             return response()->json()->setStatusCode(404);
         }
 
-        if ($this->token()) {
+        // Customers may call public actions with their token, whatever its abilities. A staff
+        // token stays limited to the abilities it was given.
+        $customerOnPublicAction = $this->user() instanceof Customer
+            && resolve(ApiManager::class)->currentActionIsPublic($method);
+        if ($this->token() && !$customerOnPublicAction) {
             $this->authorizeToken();
         }
 

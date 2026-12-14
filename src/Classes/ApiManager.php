@@ -143,10 +143,7 @@ class ApiManager
             return false;
         }
 
-        // Only actions explicitly mapped as public skip the check. Custom routes such
-        // as `orders/{id}/accept` are not in the map and must still be permitted.
-        $authorization = array_get((array)($currentResource->options['authorization'] ?? []), $action);
-        if (in_array($authorization, ['guest', 'all'], true)) {
+        if ($this->currentActionIsPublic($action)) {
             return true;
         }
 
@@ -154,6 +151,22 @@ class ApiManager
         $resource->endpoint = $endpoint;
 
         return $this->userCanUseAction($user, $resource, $action);
+    }
+
+    /**
+     * Whether an action of the resource handling the current request is open to anyone:
+     * its authorization is `guest` or `all`, so it answers without a token and to any token.
+     * Only mapped actions can be public. Custom routes such as `orders/{id}/accept` are
+     * not in the map, so they always need a permitted token.
+     */
+    public function currentActionIsPublic(?string $action = null): bool
+    {
+        $authorization = array_get(
+            (array)($this->getCurrentResource()->options['authorization'] ?? []),
+            $action ?? $this->getCurrentAction(),
+        );
+
+        return in_array($authorization, ['guest', 'all'], true);
     }
 
     protected function userCanUseAction(User $user, Resource $resource, string $action): bool
