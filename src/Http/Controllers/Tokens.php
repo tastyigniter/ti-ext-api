@@ -29,7 +29,8 @@ class Tokens extends AdminController
         ],
     ];
 
-    protected null|string|array $requiredPermissions = ['index' => 'Igniter.Api.*'];
+    /** Every action and handler, including list refresh and bulk delete, needs the permission. */
+    protected null|string|array $requiredPermissions = 'Igniter.Api.*';
 
     public function __construct()
     {
