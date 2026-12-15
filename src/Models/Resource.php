@@ -67,7 +67,13 @@ class Resource extends Model
     {
         $label = static::$defaultActionDefinition[$action] ?? null;
 
-        return $label ? lang(Str::after($label, 'lang:')) : $action;
+        return $label ? lang(Str::after($label, 'lang:')) : Str::headline($action);
+    }
+
+    /** Whether the action is one a controller adds to the index, show, store, update and destroy actions */
+    public static function isCustomAction(string $action): bool
+    {
+        return !array_key_exists($action, static::$defaultActionDefinition);
     }
 
     /**

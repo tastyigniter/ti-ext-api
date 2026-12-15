@@ -69,13 +69,21 @@ class ApiManager
                 continue;
             }
 
+            $defaultProperties = (new ReflectionClass($controller))->getDefaultProperties();
             $prefixes = array_unique(array_map(
                 fn(string $ability): string => Str::before($ability, ':'),
-                array_filter((array)((new ReflectionClass($controller))->getDefaultProperties()['requiredAbilities'] ?? []),
+                array_filter((array)($defaultProperties['requiredAbilities'] ?? []),
                     fn($ability): bool => is_string($ability) && $ability !== '' && $ability !== '*'),
             ));
 
-            foreach ($resource->getAvailableActions() as $action) {
+            // Actions the controller adds to the resource ones (orders:accept, reservations:updateStatus...) have
+            // their own routes and no authorization group, so staff get them with the resource's permission.
+            $customActions = array_filter(
+                array_keys((array)($defaultProperties['restConfig']['actions'] ?? [])),
+                fn(int|string $action): bool => is_string($action) && Resource::isCustomAction($action),
+            );
+
+            foreach (array_merge($resource->getAvailableActions(), $customActions) as $action) {
                 // Customer-only actions can't be used with staff tokens.
                 if ($resource->getActionAuthorization($action) === 'customer') {
                     continue;
@@ -135,10 +143,7 @@ class ApiManager
             return false;
         }
 
-        // Only actions explicitly mapped as public skip the check. Custom routes such
-        // as `orders/{id}/accept` are not in the map and must still be permitted.
-        $authorization = array_get((array)($currentResource->options['authorization'] ?? []), $action);
-        if (in_array($authorization, ['guest', 'all'], true)) {
+        if ($this->currentActionIsPublic($action)) {
             return true;
         }
 
@@ -146,6 +151,22 @@ class ApiManager
         $resource->endpoint = $endpoint;
 
         return $this->userCanUseAction($user, $resource, $action);
+    }
+
+    /**
+     * Whether an action of the resource handling the current request is open to anyone:
+     * its authorization is `guest` or `all`, so it answers without a token and to any token.
+     * Only mapped actions can be public. Custom routes such as `orders/{id}/accept` are
+     * not in the map, so they always need a permitted token.
+     */
+    public function currentActionIsPublic(?string $action = null): bool
+    {
+        $authorization = array_get(
+            (array)($this->getCurrentResource()->options['authorization'] ?? []),
+            $action ?? $this->getCurrentAction(),
+        );
+
+        return in_array($authorization, ['guest', 'all'], true);
     }
 
     protected function userCanUseAction(User $user, Resource $resource, string $action): bool

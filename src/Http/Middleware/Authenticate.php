@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Igniter\Api\Http\Middleware;
 
 use Closure;
+use Igniter\Api\Classes\ApiManager;
 use Igniter\Api\Exceptions;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
@@ -25,6 +26,11 @@ class Authenticate extends \Illuminate\Auth\Middleware\Authenticate
     #[Override]
     public function handle($request, Closure $next, ...$guards)
     {
+        // Actions open to guests or to all answer without a token. A token sent is still checked.
+        if (!$request->bearerToken() && resolve(ApiManager::class)->currentActionIsPublic()) {
+            return $next($request);
+        }
+
         try {
             $guard = config('igniter-api.guard');
 

@@ -16,6 +16,7 @@ beforeEach(function(): void {
         ->makePartial()
         ->shouldAllowMockingProtectedMethods();
     $this->request = Mockery::mock(Request::class);
+    $this->request->shouldReceive('bearerToken')->andReturn('token')->byDefault();
     $this->next = (fn($request): string => 'next');
 });
 

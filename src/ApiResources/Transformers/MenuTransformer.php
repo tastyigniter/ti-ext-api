@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Cart\Models\Menu;
 use Igniter\Flame\Currency\Facades\Currency;
@@ -14,6 +15,7 @@ use League\Fractal\TransformerAbstract;
 
 class MenuTransformer extends TransformerAbstract
 {
+    use AuthorizesIncludes;
     use MergesIdAttribute;
 
     protected array $availableIncludes = [
@@ -75,10 +77,13 @@ class MenuTransformer extends TransformerAbstract
         );
     }
 
+    /**
+     * Stock levels are only shown to staff who manage inventory, as menus are listed on public actions.
+     */
     public function includeStocks(Menu $menuItem): ?Collection
     {
         return $this->collection(
-            $menuItem->stocks,
+            $this->requestedByStaff('Admin.Inventory') ? $menuItem->stocks : [],
             new StockTransformer,
             'stocks',
         );

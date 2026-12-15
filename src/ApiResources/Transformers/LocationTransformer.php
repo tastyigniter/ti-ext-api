@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Flame\Database\Attach\Media;
 use Igniter\Local\Models\Location;
+use Igniter\Local\Models\Review;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
 use League\Fractal\TransformerAbstract;
 
 class LocationTransformer extends TransformerAbstract
 {
+    use AuthorizesIncludes;
     use MergesIdAttribute;
 
     protected array $availableIncludes = [
@@ -52,10 +55,17 @@ class LocationTransformer extends TransformerAbstract
         );
     }
 
+    /**
+     * Staff who manage reviews see every review, others only approved reviews.
+     */
     public function includeReviews(Location $location): ?Collection
     {
+        $reviews = $this->requestedByStaff('Admin.Reviews')
+            ? $location->reviews
+            : $location->reviews->filter(fn(Review $review): bool => (bool)$review->review_status)->values();
+
         return $this->collection(
-            $location->reviews,
+            $reviews,
             new ReviewTransformer,
             'reviews',
         );

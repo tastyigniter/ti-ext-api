@@ -84,3 +84,10 @@ it('allows extending customer abilities using an event', function(): void {
         Event::forget('api.token.extendCustomerAbilities');
     }
 });
+
+it('searches tokens by name', function(): void {
+    Token::forceCreate(['tokenable_type' => 'users', 'tokenable_id' => 1, 'name' => 'Kitchen display', 'token' => hash('sha256', 'a'), 'abilities' => ['*']]);
+    Token::forceCreate(['tokenable_type' => 'users', 'tokenable_id' => 1, 'name' => 'Website', 'token' => hash('sha256', 'b'), 'abilities' => ['*']]);
+
+    expect(Token::query()->orSearch('kitchen', ['name'])->pluck('name')->all())->toBe(['Kitchen display']);
+});

@@ -15,10 +15,11 @@ trait AuthorizesRequest
      */
     protected function token()
     {
-        /** @var AuthUser $user */
+        /** @var AuthUser|null $user */
         $user = request()->user();
 
-        return $user->currentAccessToken();
+        // Public actions answer requests sent without a token
+        return $user?->currentAccessToken();
     }
 
     /**

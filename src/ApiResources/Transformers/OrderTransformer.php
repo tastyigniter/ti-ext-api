@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Currency\Facades\Currency;
-use Igniter\User\Models\User;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
+use League\Fractal\Resource\NullResource;
 use League\Fractal\TransformerAbstract;
 
 class OrderTransformer extends TransformerAbstract
 {
+    use AuthorizesIncludes;
     use MergesIdAttribute;
 
     protected array $availableIncludes = [
@@ -36,9 +38,20 @@ class OrderTransformer extends TransformerAbstract
         ]);
     }
 
-    public function includeCustomer(Order $order): ?Item
+    /**
+     * The customer record is shown to staff who manage customers and to the customer.
+     */
+    public function includeCustomer(Order $order): null|Item|NullResource
     {
-        return $order->customer ? $this->item($order->customer, new CustomerTransformer, 'customers') : null;
+        if (!$order->customer) {
+            return null;
+        }
+
+        if (!$this->requestedByStaffOrCustomer('Admin.Customers', $order->customer)) {
+            return $this->null();
+        }
+
+        return $this->item($order->customer, new CustomerTransformer, 'customers');
     }
 
     public function includeLocation(Order $order): Item
@@ -46,9 +59,20 @@ class OrderTransformer extends TransformerAbstract
         return $this->item($order->location, new LocationTransformer, 'locations');
     }
 
-    public function includeAddress(Order $order): ?Item
+    /**
+     * The delivery address is shown to staff who manage orders or customers and to the customer.
+     */
+    public function includeAddress(Order $order): null|Item|NullResource
     {
-        return $order->address ? $this->item($order->address, new AddressTransformer, 'addresses') : null;
+        if (!$order->address) {
+            return null;
+        }
+
+        if (!$this->requestedByStaffOrCustomer(['Admin.Orders', 'Admin.Customers'], $order->customer_id)) {
+            return $this->null();
+        }
+
+        return $this->item($order->address, new AddressTransformer, 'addresses');
     }
 
     public function includePaymentMethod(Order $order): ?Item
@@ -65,6 +89,10 @@ class OrderTransformer extends TransformerAbstract
 
     public function includeStatusHistory(Order $order): Collection
     {
+        if (!$this->requestedByStaffOrCustomer('Admin.Orders', $order->customer_id)) {
+            return $this->collection([], new StatusHistoryTransformer, 'status_history');
+        }
+
         return $this->collection($order->status_history, new StatusHistoryTransformer, 'status_history');
     }
 
@@ -84,10 +112,5 @@ class OrderTransformer extends TransformerAbstract
         }
 
         return $this->item($order->assignee_group, new UserGroupTransformer, 'assignee_group');
-    }
-
-    protected function requestedByStaff(): bool
-    {
-        return request()->user() instanceof User;
     }
 }

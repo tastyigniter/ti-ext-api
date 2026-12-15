@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
+use Igniter\Api\Classes\OrderTotalsCalculator;
+use Igniter\Cart\Events\OrderBeforePaymentProcessedEvent;
+use Igniter\Cart\Events\OrderPaymentProcessedEvent;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
 use Igniter\Cart\Models\MenuOptionValue;
 use Igniter\Cart\Models\Order;
+use Igniter\Coupons\Models\Coupon;
+use Igniter\Coupons\Models\CouponHistory;
 use Igniter\Local\Models\Location;
 use Igniter\PayRegister\Models\Payment;
 use Igniter\User\Models\Address;
@@ -16,6 +21,7 @@ use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Igniter\User\Models\UserGroup;
 use Igniter\User\Models\UserRole;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 
@@ -218,6 +224,45 @@ it('updates an order', function(): void {
         ])
         ->assertOk()
         ->assertJsonPath('data.attributes.order_type', Location::COLLECTION);
+});
+
+it('runs the payment processed side effects when staff mark an order processed', function(): void {
+    Mail::fake();
+    Event::fake([OrderBeforePaymentProcessedEvent::class, OrderPaymentProcessedEvent::class]);
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $order = Order::factory()->create(['processed' => false]);
+
+    $this
+        ->patchJson(route('igniter.api.orders.update', [$order->getKey()]), [
+            'processed' => 1,
+        ])
+        ->assertOk();
+
+    expect((bool)$order->fresh()->processed)->toBeTrue();
+    Event::assertDispatched(OrderBeforePaymentProcessedEvent::class, fn($event): bool => $event->order->is($order));
+    Event::assertDispatched(OrderPaymentProcessedEvent::class, fn($event): bool => $event->order->is($order));
+});
+
+it('keeps payment and invoice columns out of a staff order update', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $order = Order::factory()->create(['processed' => false]);
+    $hash = $order->hash;
+
+    $this
+        ->patchJson(route('igniter.api.orders.update', [$order->getKey()]), [
+            'is_processed' => 0,
+            'hash' => 'chosen-hash',
+            'invoice_prefix' => 'FAKE-',
+        ])
+        ->assertOk();
+
+    $order = $order->fresh();
+    expect((bool)$order->processed)->toBeFalse()
+        ->and($order->hash)->toBe($hash)
+        ->and($order->invoice_prefix)->not->toBe('FAKE-');
 });
 
 it('updates order status', function(): void {
@@ -1003,4 +1048,147 @@ it('rejects a customer order for an unknown location without a payment error', f
 
     expect($response->json('errors'))->not->toHaveKey('payment');
     expect(Order::query()->count())->toBe(0);
+});
+
+it('returns 422, not a server error, for a customer order with a wrong-case order type', function(): void {
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 10]);
+
+    $this->postJson(route('igniter.api.orders.store'), [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => 'Delivery',
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ])->assertUnprocessable();
+
+    expect(Order::query()->count())->toBe(0);
+});
+
+function customerCouponOrderPayload(Location $location, Menu $menu, string $coupon): array
+{
+    return [
+        'first_name' => 'Test',
+        'last_name' => 'User',
+        'email' => 'test-user@domain.tld',
+        'telephone' => '1234567890',
+        'payment' => 'cod',
+        'location_id' => $location->getKey(),
+        'order_type' => Location::COLLECTION,
+        'coupon' => $coupon,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+    ];
+}
+
+function createSingleUseCoupon(array $attributes = []): Coupon
+{
+    return Coupon::factory()->create(array_merge([
+        'code' => 'ONCE',
+        'type' => 'F',
+        'discount' => 2,
+        'min_total' => 0,
+        'status' => 1,
+        'validity' => 'forever',
+    ], $attributes));
+}
+
+it('records coupon history for the customer when a customer order uses a coupon', function(): void {
+    Mail::fake();
+
+    $customer = Customer::factory()->create();
+    Sanctum::actingAs($customer, ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['redemptions' => 1]);
+
+    $response = $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    $history = CouponHistory::where('order_id', $response->json('data.id'))->first();
+
+    expect($history)->not->toBeNull()
+        ->and($history->coupon_id)->toBe($coupon->getKey())
+        ->and($history->customer_id)->toBe($customer->getKey())
+        ->and((float)Order::find($response->json('data.id'))->order_total)->toBe(10.0);
+});
+
+it('rejects a second customer order with a single-use coupon without saving it', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['redemptions' => 1]);
+
+    $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('coupon');
+
+    expect(Order::count())->toBe($orderCount)
+        ->and(CouponHistory::where('coupon_id', $coupon->getKey())->count())->toBe(1);
+});
+
+it('records no coupon history when the order totals have no coupon line', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(Customer::factory()->create(), ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    createSingleUseCoupon(['redemptions' => 1]);
+
+    $calculator = mock(OrderTotalsCalculator::class);
+    $calculator->shouldReceive('calculate')->once()->andReturn([
+        'order_total' => 12.0,
+        'order_menus' => [],
+        'order_totals' => [
+            ['code' => 'subtotal', 'title' => 'Sub Total', 'value' => 12.0, 'priority' => 0, 'is_summable' => false],
+            ['code' => 'total', 'title' => 'Order Total', 'value' => 12.0, 'priority' => 999, 'is_summable' => false],
+        ],
+    ]);
+    app()->instance(OrderTotalsCalculator::class, $calculator);
+
+    $response = $this->post(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertCreated();
+
+    expect(CouponHistory::where('order_id', $response->json('data.id'))->exists())->toBeFalse();
+});
+
+it('rejects a customer order once the customer has used up their coupon redemptions', function(): void {
+    Mail::fake();
+
+    $customer = Customer::factory()->create();
+    Sanctum::actingAs($customer, ['orders:*']);
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create(['menu_price' => 12]);
+    $coupon = createSingleUseCoupon(['customer_redemptions' => 1]);
+    CouponHistory::create([
+        'coupon_id' => $coupon->getKey(),
+        'order_id' => Order::factory()->create(['customer_id' => $customer->getKey()])->getKey(),
+        'customer_id' => $customer->getKey(),
+        'code' => $coupon->code,
+        'status' => 1,
+    ]);
+
+    $orderCount = Order::count();
+
+    $this->postJson(route('igniter.api.orders.store'), customerCouponOrderPayload($location, $menu, 'ONCE'))
+        ->assertUnprocessable();
+
+    $this->postJson(route('igniter.api.orders.totals'), [
+        'location_id' => $location->getKey(),
+        'order_type' => Location::COLLECTION,
+        'order_menus' => [['id' => $menu->getKey(), 'qty' => 1]],
+        'coupon' => 'ONCE',
+    ])->assertUnprocessable();
+
+    expect(Order::count())->toBe($orderCount);
 });

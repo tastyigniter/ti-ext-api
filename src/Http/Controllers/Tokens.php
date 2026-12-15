@@ -29,7 +29,7 @@ class Tokens extends AdminController
         ],
     ];
 
-    protected null|string|array $requiredPermissions = ['index' => 'Igniter.Api.*'];
+    protected null|string|array $requiredPermissions = 'Igniter.Api.*';
 
     public function __construct()
     {

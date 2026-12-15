@@ -153,7 +153,11 @@ it('limits redeemed token abilities to the staff permissions', function(): void 
     $manager->redeem($manager->generate($user), 'tasty-mobile-ios', ['orders:*', 'menus:index', 'staff:*', 'categories:index']);
 
     expect(Token::query()->where('tokenable_id', $user->getKey())->sole()->abilities)
-        ->toEqualCanonicalizing(['orders:index', 'orders:show', 'orders:store', 'orders:update', 'menus:index']);
+        ->toEqualCanonicalizing([
+            'orders:index', 'orders:show', 'orders:store', 'orders:update', 'menus:index',
+            // The custom order actions come with the orders permission too
+            'orders:accept', 'orders:reject', 'orders:totals', 'orders:updateStatus',
+        ]);
 });
 
 it('expands a wildcard request to the permitted abilities', function(): void {

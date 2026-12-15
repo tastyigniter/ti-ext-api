@@ -9,6 +9,7 @@ use Igniter\Cart\CartCondition;
 use Igniter\Cart\CartItem;
 use Igniter\Cart\Classes\CartConditionManager;
 use Igniter\Cart\Models\CartSettings;
+use Igniter\Cart\Models\Concerns\LocationAction;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuItemOption;
 use Igniter\Cart\Models\MenuItemOptionValue;
@@ -16,6 +17,7 @@ use Igniter\Coupons\Models\Coupon;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\Local\Facades\Location;
 use Igniter\Local\Models\Location as LocationModel;
+use Igniter\User\Models\Customer;
 use Illuminate\Support\Collection;
 
 class OrderTotalsCalculator
@@ -35,9 +37,17 @@ class OrderTotalsCalculator
         ?string $coupon = null,
         ?float $tip = null,
         bool $tipCustom = false,
+        ?Customer $customer = null,
     ): array {
         $location = LocationModel::query()->find($locationId);
         throw_unless($location instanceof LocationModel, new ApplicationException('Location not found.'));
+
+        // Order type codes are case-sensitive (`delivery`, not `Delivery`). An unknown or
+        // disabled type is refused here, as at checkout, before anything reads it.
+        $availableOrderType = (new LocationAction($location))->availableOrderTypes()->get($orderType);
+        throw_if(!$availableOrderType || $availableOrderType->isDisabled(), new ApplicationException(
+            sprintf(lang('igniter.local::default.alert_order_is_unavailable'), $orderType),
+        ));
 
         Location::setCurrent($location);
         Location::updateOrderType($orderType);
@@ -56,7 +66,7 @@ class OrderTotalsCalculator
                 $menuTotals[] = $this->addMenuToCart($cart, $orderMenu, $location);
             }
 
-            $this->applyCoupon($cart, $coupon, $orderType, $location);
+            $this->applyCoupon($cart, $coupon, $orderType, $location, $customer);
             $this->applyTip($cart, $tip, $tipCustom);
             $cart->total();
 
@@ -212,8 +222,13 @@ class OrderTotalsCalculator
         return $result;
     }
 
-    protected function applyCoupon(Cart $cart, ?string $coupon, string $orderType, LocationModel $location): void
-    {
+    protected function applyCoupon(
+        Cart $cart,
+        ?string $coupon,
+        string $orderType,
+        LocationModel $location,
+        ?Customer $customer = null,
+    ): void {
         $code = trim((string)$coupon);
         if ($code === '') {
             return;
@@ -232,7 +247,7 @@ class OrderTotalsCalculator
             $orderType,
             Location::orderDateTime(),
             $cart->content(),
-            null,
+            $customer,
             (int)$location->getKey(),
         );
 
