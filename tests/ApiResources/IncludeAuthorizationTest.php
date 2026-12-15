@@ -6,6 +6,9 @@ namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
 use Igniter\Admin\Models\StatusHistory;
+use Igniter\Api\ApiResources\Transformers\CustomerTransformer;
+use Igniter\Api\ApiResources\Transformers\OrderTransformer;
+use Igniter\Api\ApiResources\Transformers\ReservationTransformer;
 use Igniter\Api\Models\Token;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\Order;
@@ -18,6 +21,7 @@ use Igniter\User\Models\Customer;
 use Illuminate\Support\Collection;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
+use League\Fractal\Resource\NullResource;
 
 /**
  * A customer with a review on the default location, an address, an order and a reservation.
@@ -204,4 +208,52 @@ it('shows the order customer, address and status history to the order customer',
     expect(includedOfType($response, 'customers')->pluck('id')->all())->toBe([(string)$customer->getKey()])
         ->and(includedOfType($response, 'addresses'))->toHaveCount(1)
         ->and(includedOfType($response, 'status_history'))->not->toBeEmpty();
+});
+
+function requestedBy(mixed $user): void
+{
+    request()->setUserResolver(fn(): mixed => $user);
+}
+
+it('includes no order customer or address when the order has none', function(): void {
+    requestedBy(staffUserWithPermissions(['Admin.Orders', 'Admin.Customers']));
+    $order = Order::factory()->create(['customer_id' => null, 'address_id' => null]);
+
+    $transformer = new OrderTransformer;
+
+    expect($transformer->includeCustomer($order))->toBeNull()
+        ->and($transformer->includeAddress($order))->toBeNull();
+});
+
+it('hides the order address from staff without the orders or customers permission', function(): void {
+    requestedBy(staffUserWithPermissions(['Admin.Locations']));
+    $customer = Customer::factory()->create();
+    $address = Address::factory()->create(['customer_id' => $customer->getKey()]);
+    $order = Order::factory()->create(['customer_id' => $customer->getKey(), 'address_id' => $address->getKey()]);
+
+    expect((new OrderTransformer)->includeAddress($order))->toBeInstanceOf(NullResource::class);
+});
+
+it('hides guest order status history from requests without a staff member', function(): void {
+    requestedBy(null);
+    $order = Order::factory()->create(['customer_id' => null]);
+    StatusHistory::createHistory(Status::isForOrder()->first(), $order);
+
+    expect((new OrderTransformer)->includeStatusHistory($order)->getData())->toBeEmpty();
+});
+
+it('hides reservation status history from another customer', function(): void {
+    requestedBy(Customer::factory()->create());
+    $reservation = Reservation::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+    StatusHistory::createHistory(Status::isForReservation()->first(), $reservation);
+
+    expect((new ReservationTransformer)->includeStatusHistory($reservation)->getData())->toBeEmpty();
+});
+
+it('hides customer addresses from staff without the customers permission', function(): void {
+    requestedBy(staffUserWithPermissions(['Admin.Orders']));
+    $customer = Customer::factory()->create();
+    Address::factory()->create(['customer_id' => $customer->getKey()]);
+
+    expect((new CustomerTransformer)->includeAddresses($customer)->getData())->toBeEmpty();
 });
