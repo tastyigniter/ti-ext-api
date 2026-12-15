@@ -338,7 +338,9 @@ it('lets super users manage super users and assign roles', function(): void {
     $otherSuperUser = User::factory()->superUser()->create();
     $role = UserRole::factory()->create();
 
-    $ids = collect($this->get(route('igniter.api.users.index'))->assertOk()->json('data'))->pluck('id');
+    // The index is paginated and the database may hold other users, so read the last page, where the newest user is.
+    $lastPage = $this->get(route('igniter.api.users.index'))->assertOk()->json('meta.pagination.total_pages');
+    $ids = collect($this->get(route('igniter.api.users.index', ['page' => $lastPage]))->assertOk()->json('data'))->pluck('id');
     expect($ids)->toContain((string)$otherSuperUser->getKey());
 
     $this
