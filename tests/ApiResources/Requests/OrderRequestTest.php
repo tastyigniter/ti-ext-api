@@ -70,7 +70,8 @@ it('returns correct validation rules', function(): void {
         ->and($rules['order_menus'])->toContain('array')
         ->and($rules['order_totals'])->toContain('array')
         ->and($rules['status_id'])->toContain('integer')
-        ->and($rules['is_processed'])->toContain('integer');
+        ->and($rules['processed'])->toContain('boolean')
+        ->and($rules['is_processed'])->toContain('boolean');
 });
 
 it('returns customer address and payment rules for a customer delivery order', function(): void {

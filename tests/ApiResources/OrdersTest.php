@@ -6,6 +6,8 @@ namespace Igniter\Api\Tests\ApiResources;
 
 use Igniter\Admin\Models\Status;
 use Igniter\Api\Classes\OrderTotalsCalculator;
+use Igniter\Cart\Events\OrderBeforePaymentProcessedEvent;
+use Igniter\Cart\Events\OrderPaymentProcessedEvent;
 use Igniter\Cart\Models\Menu;
 use Igniter\Cart\Models\MenuOption;
 use Igniter\Cart\Models\MenuOptionValue;
@@ -19,6 +21,7 @@ use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Igniter\User\Models\UserGroup;
 use Igniter\User\Models\UserRole;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 
@@ -221,6 +224,45 @@ it('updates an order', function(): void {
         ])
         ->assertOk()
         ->assertJsonPath('data.attributes.order_type', Location::COLLECTION);
+});
+
+it('runs the payment processed side effects when staff mark an order processed', function(): void {
+    Mail::fake();
+    Event::fake([OrderBeforePaymentProcessedEvent::class, OrderPaymentProcessedEvent::class]);
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $order = Order::factory()->create(['processed' => false]);
+
+    $this
+        ->patchJson(route('igniter.api.orders.update', [$order->getKey()]), [
+            'processed' => 1,
+        ])
+        ->assertOk();
+
+    expect((bool)$order->fresh()->processed)->toBeTrue();
+    Event::assertDispatched(OrderBeforePaymentProcessedEvent::class, fn($event): bool => $event->order->is($order));
+    Event::assertDispatched(OrderPaymentProcessedEvent::class, fn($event): bool => $event->order->is($order));
+});
+
+it('keeps payment and invoice columns out of a staff order update', function(): void {
+    Mail::fake();
+
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $order = Order::factory()->create(['processed' => false]);
+    $hash = $order->hash;
+
+    $this
+        ->patchJson(route('igniter.api.orders.update', [$order->getKey()]), [
+            'is_processed' => 0,
+            'hash' => 'chosen-hash',
+            'invoice_prefix' => 'FAKE-',
+        ])
+        ->assertOk();
+
+    $order = $order->fresh();
+    expect((bool)$order->processed)->toBeFalse()
+        ->and($order->hash)->toBe($hash)
+        ->and($order->invoice_prefix)->not->toBe('FAKE-');
 });
 
 it('updates order status', function(): void {

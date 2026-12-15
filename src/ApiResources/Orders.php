@@ -293,7 +293,9 @@ class Orders extends ApiController
             $model->updateOrderStatus($orderStatus, ['comment' => request()->input('status_comment')]);
         }
 
-        if (request()->input('processed', false)) {
+        // OrderRequest keeps `processed` out of the saved attributes, so the
+        // order is not processed yet and its payment side effects run here.
+        if (request()->boolean('processed') || request()->boolean('is_processed')) {
             $model->markAsPaymentProcessed();
         }
     }

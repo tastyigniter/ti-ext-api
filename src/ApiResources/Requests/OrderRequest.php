@@ -53,7 +53,8 @@ class OrderRequest extends FormRequest
             'order_menus' => ['array'],
             'order_totals' => ['array'],
             'status_id' => ['integer'],
-            'is_processed' => ['integer'],
+            'processed' => ['boolean'],
+            'is_processed' => ['boolean'],
         ];
 
         if (strtolower($this->method()) === 'post') {
@@ -138,6 +139,8 @@ class OrderRequest extends FormRequest
     /**
      * Order lines are validated, but kept out of the repository payload.
      * A customer's order address is set on the server, see Orders::restBeforeCreate().
+     * The payment state and invoice only change through the order model, see
+     * Orders::restAfterSave(), so marking an order processed runs its side effects.
      */
     #[Override]
     public function validationData()
@@ -148,7 +151,10 @@ class OrderRequest extends FormRequest
     #[Override]
     public function all($keys = null)
     {
-        $except = ['order_menus', 'order_totals', 'coupon', 'tip', 'tip_custom'];
+        $except = [
+            'order_menus', 'order_totals', 'coupon', 'tip', 'tip_custom',
+            'processed', 'is_processed', 'hash', 'invoice_prefix', 'invoice_date',
+        ];
         if ($this->user() instanceof Customer) {
             $except = array_merge($except, ['address_id', 'address']);
         }
