@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Reservation\Models\Reservation;
-use Igniter\User\Models\User;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
 use League\Fractal\TransformerAbstract;
 
 class ReservationTransformer extends TransformerAbstract
 {
+    use AuthorizesIncludes;
     use MergesIdAttribute;
 
     protected array $availableIncludes = [
@@ -48,6 +49,10 @@ class ReservationTransformer extends TransformerAbstract
 
     public function includeStatusHistory(Reservation $reservation): Collection
     {
+        if (!$this->requestedByStaffOrCustomer('Admin.Reservations', $reservation->customer_id)) {
+            return $this->collection([], new StatusHistoryTransformer, 'status_history');
+        }
+
         return $this->collection($reservation->status_history, new StatusHistoryTransformer, 'status_history');
     }
 
@@ -67,10 +72,5 @@ class ReservationTransformer extends TransformerAbstract
         }
 
         return $this->item($reservation->assignee_group, new UserGroupTransformer, 'assignee_group');
-    }
-
-    protected function requestedByStaff(): bool
-    {
-        return request()->user() instanceof User;
     }
 }

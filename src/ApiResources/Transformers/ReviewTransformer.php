@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Local\Models\Review;
 use League\Fractal\Resource\Item;
+use League\Fractal\Resource\NullResource;
 use League\Fractal\TransformerAbstract;
 
 class ReviewTransformer extends TransformerAbstract
 {
+    use AuthorizesIncludes;
     use MergesIdAttribute;
 
     protected array $availableIncludes = [
@@ -23,8 +26,16 @@ class ReviewTransformer extends TransformerAbstract
         return $this->mergesIdAttribute($review);
     }
 
-    public function includeCustomer(Review $review): Item
+    /**
+     * The reviewer's customer record is only shown to staff who manage customers
+     * and to the reviewer, as reviews are listed on public actions.
+     */
+    public function includeCustomer(Review $review): Item|NullResource
     {
+        if (!$review->customer || !$this->requestedByStaffOrCustomer('Admin.Customers', $review->customer)) {
+            return $this->null();
+        }
+
         return $this->item($review->customer, new CustomerTransformer, 'customers');
     }
 

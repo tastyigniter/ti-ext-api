@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Igniter\Api\Tests\ApiResources;
+
+use Igniter\Admin\Models\Status;
+use Igniter\Admin\Models\StatusHistory;
+use Igniter\Api\Models\Token;
+use Igniter\Cart\Models\Menu;
+use Igniter\Cart\Models\Order;
+use Igniter\Cart\Models\Stock;
+use Igniter\Local\Models\Location;
+use Igniter\Local\Models\Review;
+use Igniter\Reservation\Models\Reservation;
+use Igniter\User\Models\Address;
+use Igniter\User\Models\Customer;
+use Illuminate\Support\Collection;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
+
+/**
+ * A customer with a review on the default location, an address, an order and a reservation.
+ */
+function customerWithHistory(bool $approved = true): Customer
+{
+    $customer = Customer::factory()->create([
+        'email' => 'reviewer-'.uniqid().'@example.com',
+        'telephone' => '5550001234',
+    ]);
+    $location = Location::first();
+
+    Address::factory()->create(['customer_id' => $customer->getKey(), 'address_1' => '1 Private Lane']);
+    $order = Order::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $location->getKey()]);
+    Reservation::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $location->getKey()]);
+    Review::factory()->create([
+        'customer_id' => $customer->getKey(),
+        'location_id' => $location->getKey(),
+        'reviewable_id' => $order->getKey(),
+        'review_status' => $approved ? 1 : 0,
+        'review_text' => $approved ? 'Approved review' : 'Pending review',
+    ]);
+
+    return $customer;
+}
+
+function includedOfType(TestResponse $response, string $type): Collection
+{
+    return collect($response->json('included') ?? [])->where('type', $type)->values();
+}
+
+function getLocationsWithIncludes(string $include): TestResponse
+{
+    return test()->getJson(route('igniter.api.locations.index').'?'.http_build_query(['include' => $include]))
+        ->assertOk();
+}
+
+it('hides review customers and their history from guests on the public locations index', function(): void {
+    $customer = customerWithHistory();
+
+    $response = getLocationsWithIncludes('reviews.customer.orders,reviews.customer.addresses,reviews.customer.reservations');
+
+    expect(includedOfType($response, 'reviews'))->not->toBeEmpty()
+        ->and(includedOfType($response, 'customers'))->toBeEmpty()
+        ->and(includedOfType($response, 'orders'))->toBeEmpty()
+        ->and(includedOfType($response, 'addresses'))->toBeEmpty()
+        ->and(includedOfType($response, 'reservations'))->toBeEmpty()
+        ->and($response->getContent())->not->toContain($customer->email)
+        ->and($response->getContent())->not->toContain('1 Private Lane');
+});
+
+it('hides review customers and their history from another customer', function(): void {
+    $customer = customerWithHistory();
+    $other = Customer::factory()->create();
+    $token = Token::createToken($other, 'mobile', ['customers:*'])->plainTextToken;
+
+    $response = $this->withToken($token)
+        ->getJson(route('igniter.api.locations.index').'?'.http_build_query(['include' => 'reviews.customer.orders,reviews.customer.addresses,reviews.customer.reservations']))
+        ->assertOk();
+
+    expect(includedOfType($response, 'customers'))->toBeEmpty()
+        ->and(includedOfType($response, 'orders'))->toBeEmpty()
+        ->and(includedOfType($response, 'addresses'))->toBeEmpty()
+        ->and(includedOfType($response, 'reservations'))->toBeEmpty()
+        ->and($response->getContent())->not->toContain($customer->email);
+});
+
+it('hides review customers from staff without the customers permission', function(): void {
+    $customer = customerWithHistory();
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Locations', 'Admin.Reviews']), ['locations:*']);
+
+    $response = getLocationsWithIncludes('reviews.customer.orders');
+
+    expect(includedOfType($response, 'customers'))->toBeEmpty()
+        ->and(includedOfType($response, 'orders'))->toBeEmpty()
+        ->and($response->getContent())->not->toContain($customer->email);
+});
+
+it('shows the review customer and their history to the customer themself', function(): void {
+    $customer = customerWithHistory();
+    $token = Token::createToken($customer, 'mobile', ['customers:*'])->plainTextToken;
+
+    $response = $this->withToken($token)
+        ->getJson(route('igniter.api.locations.index').'?'.http_build_query(['include' => 'reviews.customer.orders,reviews.customer.addresses,reviews.customer.reservations']))
+        ->assertOk();
+
+    expect(includedOfType($response, 'customers')->pluck('id')->all())->toBe([(string)$customer->getKey()])
+        ->and(includedOfType($response, 'orders'))->toHaveCount(1)
+        ->and(includedOfType($response, 'addresses'))->toHaveCount(1)
+        ->and(includedOfType($response, 'reservations'))->toHaveCount(1);
+});
+
+it('shows review customers and their history to permitted staff', function(): void {
+    $customer = customerWithHistory();
+    Sanctum::actingAs(staffUserWithPermissions([
+        'Admin.Locations', 'Admin.Customers', 'Admin.Orders', 'Admin.Reservations',
+    ]), ['locations:*']);
+
+    $response = getLocationsWithIncludes('reviews.customer.orders,reviews.customer.addresses,reviews.customer.reservations');
+
+    expect(includedOfType($response, 'customers')->pluck('attributes.email')->all())->toContain($customer->email)
+        ->and(includedOfType($response, 'orders')->pluck('attributes.customer_id')->all())->toContain($customer->getKey())
+        ->and(includedOfType($response, 'addresses')->pluck('attributes.address_1')->all())->toContain('1 Private Lane')
+        ->and(includedOfType($response, 'reservations')->pluck('attributes.customer_id')->all())->toContain($customer->getKey());
+});
+
+it('limits customer history includes to the staff permission for each', function(): void {
+    $customer = customerWithHistory();
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Locations', 'Admin.Customers']), ['locations:*']);
+
+    $response = getLocationsWithIncludes('reviews.customer.orders,reviews.customer.addresses,reviews.customer.reservations');
+
+    expect(includedOfType($response, 'customers')->pluck('attributes.email')->all())->toContain($customer->email)
+        ->and(includedOfType($response, 'addresses'))->not->toBeEmpty()
+        ->and(includedOfType($response, 'orders'))->toBeEmpty()
+        ->and(includedOfType($response, 'reservations'))->toBeEmpty();
+});
+
+it('shows only approved reviews to guests and staff without the reviews permission', function(): void {
+    customerWithHistory(approved: false);
+
+    expect(includedOfType(getLocationsWithIncludes('reviews'), 'reviews')->pluck('attributes.review_text')->all())
+        ->not->toContain('Pending review');
+
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Locations']), ['locations:*']);
+
+    expect(includedOfType(getLocationsWithIncludes('reviews'), 'reviews')->pluck('attributes.review_text')->all())
+        ->not->toContain('Pending review');
+});
+
+it('shows unapproved reviews to staff with the reviews permission', function(): void {
+    customerWithHistory(approved: false);
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Locations', 'Admin.Reviews']), ['locations:*']);
+
+    expect(includedOfType(getLocationsWithIncludes('reviews'), 'reviews')->pluck('attributes.review_text')->all())
+        ->toContain('Pending review');
+});
+
+it('hides menu stock levels from guests and staff without the inventory permission', function(): void {
+    $menu = Menu::factory()->create();
+    Stock::factory()->create(['stockable_id' => $menu->getKey(), 'stockable_type' => 'menus', 'quantity' => 42]);
+    $url = route('igniter.api.menus.show', [$menu->getKey()]).'?'.http_build_query(['include' => 'stocks']);
+
+    expect(includedOfType($this->getJson($url)->assertOk(), 'stocks'))->toBeEmpty();
+
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Menus']), ['menus:*']);
+
+    expect(includedOfType($this->getJson($url)->assertOk(), 'stocks'))->toBeEmpty();
+});
+
+it('shows menu stock levels to staff with the inventory permission', function(): void {
+    $menu = Menu::factory()->create();
+    Stock::factory()->create(['stockable_id' => $menu->getKey(), 'stockable_type' => 'menus', 'quantity' => 42]);
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Menus', 'Admin.Inventory']), ['menus:*']);
+
+    $response = $this->getJson(route('igniter.api.menus.show', [$menu->getKey()]).'?'.http_build_query(['include' => 'stocks']))
+        ->assertOk();
+
+    expect(includedOfType($response, 'stocks')->pluck('attributes.quantity')->all())->toBe([42]);
+});
+
+it('hides the order customer from staff without the customers permission', function(): void {
+    $customer = Customer::factory()->create();
+    $order = Order::factory()->create(['customer_id' => $customer->getKey()]);
+    Sanctum::actingAs(staffUserWithPermissions(['Admin.Orders']), ['orders:*']);
+
+    $response = $this->getJson(route('igniter.api.orders.show', [$order->getKey()]).'?'.http_build_query(['include' => 'customer']))
+        ->assertOk()
+        ->assertJsonPath('data.relationships.customer.data', null);
+
+    expect(includedOfType($response, 'customers'))->toBeEmpty();
+});
+
+it('shows the order customer, address and status history to the order customer', function(): void {
+    $customer = Customer::factory()->create();
+    $address = Address::factory()->create(['customer_id' => $customer->getKey()]);
+    $order = Order::factory()->create(['customer_id' => $customer->getKey(), 'address_id' => $address->getKey()]);
+    StatusHistory::createHistory(Status::isForOrder()->first(), $order);
+    Sanctum::actingAs($customer, ['orders:*']);
+
+    $response = $this->getJson(route('igniter.api.orders.show', [$order->getKey()]).'?'.http_build_query(['include' => 'customer,address,status_history']))
+        ->assertOk();
+
+    expect(includedOfType($response, 'customers')->pluck('id')->all())->toBe([(string)$customer->getKey()])
+        ->and(includedOfType($response, 'addresses'))->toHaveCount(1)
+        ->and(includedOfType($response, 'status_history'))->not->toBeEmpty();
+});
