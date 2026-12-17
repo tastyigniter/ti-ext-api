@@ -229,6 +229,18 @@ it('prefers in-memory settings values when merging', function(): void {
         ->toBe(['from_memory' => 1]);
 });
 
+it('falls back to the data column when no settings values are loaded', function(): void {
+    $model = new LocationSettings(['item' => 'delivery', 'data' => ['from_column' => true]]);
+
+    $method = new ReflectionMethod(
+        LocationSettingsRepository::class,
+        'existingSettingsData',
+    );
+
+    expect($method->invoke(new LocationSettingsRepository, $model))
+        ->toBe(['from_column' => true]);
+});
+
 it('deletes a location setting', function(): void {
     Sanctum::actingAs(User::factory()->superUser()->create(), ['location_settings:*']);
     $location = Location::factory()->create();

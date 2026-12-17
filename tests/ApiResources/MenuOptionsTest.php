@@ -54,7 +54,7 @@ it('shows a menu option', function(): void {
 it('shows a menu option with option_values relationship', function(): void {
     Sanctum::actingAs(User::factory()->superUser()->create(), ['menu_options:*']);
     $menuOption = MenuOption::first();
-    $menuOptionValue = $menuOption->option_values()->create(['name' => 'Test Value']);
+    $menuOptionValue = $menuOption->option_values()->create(['name' => 'Test Value', 'price' => 5]);
 
     $this
         ->get(route('igniter.api.menu_options.show', [$menuOption->getKey()]).'?'.http_build_query([
