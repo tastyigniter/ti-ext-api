@@ -17,6 +17,7 @@ use Igniter\Coupons\Models\Coupon;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\Local\Facades\Location;
 use Igniter\Local\Models\Location as LocationModel;
+use Igniter\User\Facades\Auth;
 use Igniter\User\Models\Customer;
 use Illuminate\Support\Collection;
 
@@ -58,6 +59,10 @@ class OrderTotalsCalculator
         $instance = 'api-totals-'.uniqid('', true);
         $cart->instance($instance);
 
+        // Cart conditions check the customer on the session guard, which API tokens do not sign in
+        $previousCustomer = Auth::user();
+        $customer instanceof Customer ? Auth::setUser($customer) : Auth::forgetUser();
+
         try {
             $this->loadCartConditions($cart);
 
@@ -80,6 +85,7 @@ class OrderTotalsCalculator
         } finally {
             $cart->destroy();
             $cart->instance($previousInstance);
+            $previousCustomer instanceof Customer ? Auth::setUser($previousCustomer) : Auth::forgetUser();
         }
     }
 

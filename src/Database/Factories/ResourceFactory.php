@@ -14,9 +14,9 @@ class ResourceFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => $this->faker->sentence(2),
-            'endpoint' => $this->faker->word(),
-            'description' => $this->faker->paragraph(),
+            'name' => fake()->sentence(2),
+            'endpoint' => fake()->word(),
+            'description' => fake()->paragraph(),
             'meta' => [
                 'actions' => ['index', 'show', 'store', 'update', 'destroy'],
                 'authorization' => [

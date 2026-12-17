@@ -16,8 +16,8 @@ class TokenFactory extends Factory
         return [
             'tokenable_type' => 'users',
             'tokenable_id' => 1,
-            'name' => $this->faker->sentence(2),
-            'token' => $this->faker->sha256,
+            'name' => fake()->sentence(2),
+            'token' => fake()->sha256,
             'abilities' => ['*'],
         ];
     }

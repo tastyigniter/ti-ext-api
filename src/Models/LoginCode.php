@@ -6,6 +6,7 @@ namespace Igniter\Api\Models;
 
 use Igniter\Flame\Database\Model;
 use Igniter\User\Models\User;
+use Illuminate\Database\Eloquent\Attributes\Unguarded;
 use Illuminate\Support\Carbon;
 
 /**
@@ -15,16 +16,10 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $used_at
  * @property User|null $user
  */
+#[Unguarded]
 class LoginCode extends Model
 {
     public $table = 'igniter_api_login_codes';
-
-    protected $guarded = [];
-
-    protected $casts = [
-        'user_id' => 'integer',
-        'used_at' => 'datetime',
-    ];
 
     public $relation = [
         'belongsTo' => [
@@ -37,5 +32,13 @@ class LoginCode extends Model
     public function isUsed(): bool
     {
         return $this->used_at !== null;
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'user_id' => 'integer',
+            'used_at' => 'datetime',
+        ];
     }
 }
