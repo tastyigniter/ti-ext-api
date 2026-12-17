@@ -8,24 +8,18 @@ use Igniter\Api\Classes\ApiManager;
 use Igniter\Api\Models\Token;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
-use Override;
-use Symfony\Component\Console\Input\InputOption;
 
+#[Description('Issue API Access Tokens command.')]
+#[Signature('igniter:api-token
+    {--name= : The name to identify the token.}
+    {--email= : The email of the user you want to issue a token.}
+    {--admin : Specify to issue token for admin users}
+    {--abilities=* : The abilities of the token.}')]
 class IssueApiToken extends Command
 {
-    /**
-     * The console command name.
-     * @var string
-     */
-    protected $name = 'igniter:api-token';
-
-    /**
-     * The console command description.
-     * @var string
-     */
-    protected $description = 'Issue API Access Tokens command.';
-
     /**
      * Execute the console command.
      */
@@ -69,19 +63,5 @@ class IssueApiToken extends Command
         if ($abilities !== $requestedAbilities) {
             $this->line(sprintf('Abilities allowed by the staff permissions: %s', implode(', ', $abilities)));
         }
-    }
-
-    /**
-     * Get the console command options.
-     */
-    #[Override]
-    protected function getOptions(): array
-    {
-        return [
-            ['name', null, InputOption::VALUE_REQUIRED, 'The name to identify the token.'],
-            ['email', null, InputOption::VALUE_REQUIRED, 'The email of the user you want to issue a token.'],
-            ['admin', null, InputOption::VALUE_NONE, 'Specify to issue token for admin users'],
-            ['abilities', null, InputOption::VALUE_IS_ARRAY | InputOption::VALUE_OPTIONAL, 'The abilities of the token.'],
-        ];
     }
 }

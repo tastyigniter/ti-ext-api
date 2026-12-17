@@ -10,6 +10,7 @@ use Igniter\Flame\Database\Traits\HasPermalink;
 use Igniter\Flame\Mail\Markdown;
 use Igniter\Flame\Support\Facades\File;
 use Igniter\System\Classes\ExtensionManager;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Support\Str;
 
 /**
@@ -25,6 +26,7 @@ use Illuminate\Support\Str;
  * @property-read mixed $controller
  * @mixin Model
  */
+#[Fillable(['name', 'description', 'endpoint', 'model', 'meta'])]
 class Resource extends Model
 {
     use HasFactory;
@@ -75,16 +77,6 @@ class Resource extends Model
     {
         return !array_key_exists($action, static::$defaultActionDefinition);
     }
-
-    /**
-     * @var list<string> fillable fields
-     */
-    protected $fillable = ['name', 'description', 'endpoint', 'model', 'meta'];
-
-    protected $casts = [
-        'meta' => 'array',
-        'is_custom' => 'boolean',
-    ];
 
     protected $permalinkable = [
         'endpoint' => [
@@ -364,5 +356,13 @@ class Resource extends Model
         static::$registeredResources = null;
         static::$callbacks = [];
         static::$resourceCache = [];
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'meta' => 'array',
+            'is_custom' => 'boolean',
+        ];
     }
 }

@@ -8,6 +8,7 @@ use Igniter\Flame\Database\Builder as IgniterBuilder;
 use Igniter\Flame\Database\Factories\HasFactory;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
+use Illuminate\Database\Eloquent\Attributes\UseEloquentBuilder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -15,7 +16,6 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\NewAccessToken;
 use Laravel\Sanctum\PersonalAccessToken;
-use Override;
 
 /**
  * Token Model
@@ -33,6 +33,7 @@ use Override;
  * @method static Builder<static>|Token query()
  * @mixin \Igniter\Flame\Database\Model
  */
+#[UseEloquentBuilder(IgniterBuilder::class)]
 class Token extends PersonalAccessToken
 {
     use HasFactory;
@@ -49,15 +50,6 @@ class Token extends PersonalAccessToken
      * @var string The database table used by the model.
      */
     public $table = 'igniter_api_access_tokens';
-
-    /**
-     * Use the Igniter query builder, which the admin list relies on for searching.
-     */
-    #[Override]
-    public function newEloquentBuilder($query): IgniterBuilder
-    {
-        return new IgniterBuilder($query);
-    }
 
     public static function customerAbilities(): array
     {
