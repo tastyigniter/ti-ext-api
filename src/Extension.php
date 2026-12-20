@@ -73,7 +73,10 @@ class Extension extends BaseExtension
 
         $this->app['config']->set('fractal.default_serializer', $this->app['config']->get('igniter-api.serializer'));
 
-        $this->app->singleton(ApiManager::class);
+        // Per request: it holds the resources' enabled actions and access rules, which admins can
+        // change at any time, and the current request's token. Long-running workers such as
+        // Octane would otherwise keep the rules they booted with.
+        $this->app->scoped(ApiManager::class);
 
         $this->registerErrorHandler();
 

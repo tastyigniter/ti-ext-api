@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Igniter\Api\Classes;
 
+use Igniter\Api\Http\Middleware\EnsureActionIsEnabled;
 use Igniter\Api\Models\Resource;
 use Igniter\Flame\Support\Facades\Igniter;
 use Igniter\User\Models\User;
@@ -49,6 +50,22 @@ class ApiManager
     public function getCurrentAction()
     {
         return Str::afterLast(Route::currentRouteAction(), '@');
+    }
+
+    /**
+     * Whether the action handling the current request is enabled for its resource.
+     * Routes exist for every action an extension registers, so that enabling or
+     * disabling an action takes effect without rebuilding the routes; this check
+     * refuses the ones that are not enabled now, or whose resource is gone.
+     */
+    public function currentActionIsEnabled(?string $action = null): bool
+    {
+        $currentResource = $this->getCurrentResource();
+        if (!is_object($currentResource)) {
+            return false;
+        }
+
+        return in_array($action ?? $this->getCurrentAction(), (array)($currentResource->options['only'] ?? []), true);
     }
 
     /**
@@ -188,6 +205,8 @@ class ApiManager
                     'only' => $resource->getAvailableActions(),
                     'authorization' => $resource->getAuthorizationMap(),
                 ]),
+                // Every action the extension registers gets a route; only the enabled ones answer.
+                'routeActions' => $resource->getRegisteredActions(),
             ];
 
             return [$resource->endpoint => $resourceObj];
@@ -202,7 +221,8 @@ class ApiManager
             return;
         }
 
-        Route::middleware(config('igniter-api.middleware'))
+        // Ahead of authentication, so a disabled action answers 404 as it would with no route at all.
+        Route::middleware([EnsureActionIsEnabled::class, ...(array)config('igniter-api.middleware')])
             ->as('igniter.api.')
             ->prefix(config('igniter-api.prefix'))
             ->group(function(Router $router): void {
@@ -211,8 +231,15 @@ class ApiManager
                         continue;
                     }
 
-                    $router->resource($endpoint, $resourceObj->controller, $resourceObj->options);
+                    $router->resource($endpoint, $resourceObj->controller, static::routeOptions($resourceObj));
                 }
             });
+    }
+
+    protected static function routeOptions(object $resourceObj): array
+    {
+        $options = (array)$resourceObj->options;
+
+        return isset($resourceObj->routeActions) ? array_merge($options, ['only' => $resourceObj->routeActions]) : $options;
     }
 }
