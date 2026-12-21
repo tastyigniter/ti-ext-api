@@ -35,6 +35,17 @@ class AbstractRepository
     protected static $customerAwareConfig;
 
     /**
+     * Request attribute holding the repositories in use in the current request, by class.
+     */
+    public const string ACTIVE_REPOSITORIES_KEY = 'igniter.api.activeRepositories';
+
+    /**
+     * @var array<string, bool> Repository and model class pairs whose model extension is
+     * registered. Matches the lifetime of the models' extend callbacks, never request data.
+     */
+    protected static array $extendedModels = [];
+
+    /**
      * @var array<int, string> Attributes and relations a customer token may not write on the repository model.
      */
     protected array $customerGuarded = [];
@@ -169,48 +180,83 @@ class AbstractRepository
         return new $modelClass;
     }
 
+    /**
+     * Mark this repository as the active one for its class in the current request and
+     * register its model extension once per worker. Request attributes are forgotten
+     * with the request, so the rules never reach later admin or storefront requests.
+     */
     protected function prepareModel(string $modelClass): void
     {
-        $modelClass::extend(function(Model $model): void {
-            if ($fillable = $this->getFillable()) {
-                $model->mergeFillable($fillable);
-            }
+        $repositoryClass = static::class;
 
-            if ($guarded = $this->getGuarded()) {
-                $model->mergeGuarded($guarded);
-            }
+        $activeRepositories = request()->attributes->get(self::ACTIVE_REPOSITORIES_KEY, []);
+        $activeRepositories[$repositoryClass] = $this;
+        request()->attributes->set(self::ACTIVE_REPOSITORIES_KEY, $activeRepositories);
 
-            if ($hidden = $this->getHidden()) {
-                $model->setHidden($hidden);
-            }
+        $extensionKey = $repositoryClass.'@'.$modelClass;
+        if (isset(self::$extendedModels[$extensionKey])) {
+            return;
+        }
 
-            if ($visible = $this->getVisible()) {
-                $model->setVisible($visible);
-            }
+        self::$extendedModels[$extensionKey] = true;
 
-            $relationKeys = collect($model->getRelationDefinitions())->collapse()->keys();
-            if ($relationKeys->isNotEmpty()) {
-                $model->makeHidden($relationKeys->toArray());
-            }
-
-            $this->extendModel($model);
-
-            $model->bindEvent('model.getAttribute', $this->getModelAttribute(...));
-            $model->bindEvent('model.setAttribute', $this->setModelAttribute(...));
-
-            foreach ([
-                'beforeCreate', 'afterCreate',
-                'beforeUpdate', 'afterUpdate',
-                'beforeSave', 'afterSave',
-                'beforeDelete', 'afterDelete',
-            ] as $method) {
-                $model->bindEvent('model.'.$method, function() use ($model, $method): void {
-                    if (method_exists($this, $method)) {
-                        $this->$method($model);
-                    }
-                });
+        $modelClass::extend(static function(Model $model) use ($repositoryClass): void {
+            $repository = request()->attributes->get(self::ACTIVE_REPOSITORIES_KEY, [])[$repositoryClass] ?? null;
+            if ($repository instanceof self) {
+                $repository->applyModelRules($model);
             }
         });
+    }
+
+    /**
+     * Clear the record of models already extended. Call it whenever the models' extend
+     * callbacks are cleared, such as when a new application boots.
+     */
+    public static function clearExtendedModels(): void
+    {
+        self::$extendedModels = [];
+    }
+
+    protected function applyModelRules(Model $model): void
+    {
+        if ($fillable = $this->getFillable()) {
+            $model->mergeFillable($fillable);
+        }
+
+        if ($guarded = $this->getGuarded()) {
+            $model->mergeGuarded($guarded);
+        }
+
+        if ($hidden = $this->getHidden()) {
+            $model->setHidden($hidden);
+        }
+
+        if ($visible = $this->getVisible()) {
+            $model->setVisible($visible);
+        }
+
+        $relationKeys = collect($model->getRelationDefinitions())->collapse()->keys();
+        if ($relationKeys->isNotEmpty()) {
+            $model->makeHidden($relationKeys->toArray());
+        }
+
+        $this->extendModel($model);
+
+        $model->bindEvent('model.getAttribute', $this->getModelAttribute(...));
+        $model->bindEvent('model.setAttribute', $this->setModelAttribute(...));
+
+        foreach ([
+            'beforeCreate', 'afterCreate',
+            'beforeUpdate', 'afterUpdate',
+            'beforeSave', 'afterSave',
+            'beforeDelete', 'afterDelete',
+        ] as $method) {
+            $model->bindEvent('model.'.$method, function() use ($model, $method): void {
+                if (method_exists($this, $method)) {
+                    $this->$method($model);
+                }
+            });
+        }
     }
 
     protected function prepareQuery(Model|IlluminateModel $model)
