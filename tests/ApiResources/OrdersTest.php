@@ -1192,3 +1192,18 @@ it('rejects a customer order once the customer has used up their coupon redempti
 
     expect(Order::count())->toBe($orderCount);
 });
+
+it('does not write to the address nested in an order', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['orders:*']);
+    $address = Address::factory()->create(['address_1' => '1 Other St']);
+    $order = Order::factory()->create(['order_type' => Location::DELIVERY]);
+
+    $this->patchJson(route('igniter.api.orders.update', [$order->getKey()]), [
+        'order_type' => Location::DELIVERY,
+        'address_id' => $address->getKey(),
+        'address' => ['address_1' => '1 Changed St'],
+    ])->assertOk();
+
+    expect($address->fresh()->address_1)->toBe('1 Other St')
+        ->and($order->fresh()->address_id)->toBe($address->getKey());
+});

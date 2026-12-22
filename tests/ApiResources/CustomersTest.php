@@ -8,6 +8,7 @@ use Igniter\Api\Models\Token;
 use Igniter\Cart\Models\Order;
 use Igniter\Flame\Exception\ApplicationException;
 use Igniter\User\Actions\RegisterCustomer;
+use Igniter\User\Models\Address;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
 use Laravel\Sanctum\Sanctum;
@@ -270,4 +271,22 @@ it('resets email verification and revokes tokens when a customer changes their e
         ->and(fn() => (new RegisterCustomer)->activate($code))->toThrow(ApplicationException::class)
         ->and($customer->fresh()->hasVerifiedEmail())->toBeFalse()
         ->and($order->fresh()->customer_id)->toBeNull();
+});
+
+it('only lets a customer choose their own default address', function(): void {
+    Sanctum::actingAs($customer = Customer::factory()->create(), ['customers:*']);
+    $own = Address::factory()->create(['customer_id' => $customer->getKey()]);
+    $other = Address::factory()->create(['customer_id' => Customer::factory()->create()->getKey()]);
+    $payload = ['first_name' => 'Test', 'last_name' => 'Customer', 'email' => $customer->email, 'newsletter' => false];
+
+    $this
+        ->patchJson(route('igniter.api.customers.update', [$customer->getKey()]), $payload + ['address_id' => $other->getKey()])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['address_id']);
+    expect($customer->fresh()->address_id)->not->toBe($other->getKey());
+
+    $this
+        ->patchJson(route('igniter.api.customers.update', [$customer->getKey()]), $payload + ['address_id' => $own->getKey()])
+        ->assertOk();
+    expect($customer->fresh()->address_id)->toBe($own->getKey());
 });
