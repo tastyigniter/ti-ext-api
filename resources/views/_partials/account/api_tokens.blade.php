@@ -23,7 +23,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h4 class="modal-title" id="api-tokens-modal-title">@lang('igniter.api::default.account_tokens.label')</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@lang('igniter::admin.button_close')"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('igniter::admin.button_close') }}"></button>
                 </div>
                 <div class="modal-body">
                     @if (!empty($apiNewToken))
@@ -64,8 +64,8 @@
                                                 class="btn btn-sm btn-outline-danger"
                                                 data-request="onRevokeApiToken"
                                                 data-request-data="token_id: {{ $token->getKey() }}"
-                                                data-request-confirm="@lang('igniter.api::default.account_tokens.confirm_revoke')"
-                                                data-progress-indicator="@lang('admin::lang.text_loading')"
+                                                data-request-confirm="{{ __('igniter.api::default.account_tokens.confirm_revoke') }}"
+                                                data-progress-indicator="{{ __('admin::lang.text_loading') }}"
                                             >@lang('igniter.api::default.account_tokens.button_revoke')</button>
                                         </td>
                                     </tr>
@@ -90,7 +90,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h4 class="modal-title" id="api-token-create-modal-title">@lang('igniter.api::default.account_tokens.text_create_title')</h4>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@lang('igniter::admin.button_close')"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ __('igniter::admin.button_close') }}"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -126,7 +126,7 @@
                         class="btn btn-primary"
                         @if (!$apiTokenHasAllAbilities && empty($apiTokenAbilityGroups)) disabled @endif
                         data-request="onCreateApiToken"
-                        data-progress-indicator="@lang('admin::lang.text_loading')"
+                        data-progress-indicator="{{ __('admin::lang.text_loading') }}"
                     >@lang('igniter.api::default.account_tokens.button_create')</button>
                 </div>
             </div>
