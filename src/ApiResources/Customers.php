@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Igniter\Api\ApiResources;
 
 use Igniter\Api\ApiResources\Repositories\CustomerRepository;
+use Igniter\Api\ApiResources\Requests\CustomerRequest;
 use Igniter\Api\ApiResources\Transformers\CustomerTransformer;
 use Igniter\Api\Classes\ApiController;
 use Igniter\Api\Http\Actions\RestController;
-use Igniter\User\Http\Requests\CustomerRequest;
 use Illuminate\Support\Facades\Request;
 
 /**
