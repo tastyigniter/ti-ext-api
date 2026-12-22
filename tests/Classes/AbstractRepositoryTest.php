@@ -248,6 +248,7 @@ it('sets nested model attributes when attribute is nested', function(): void {
         'customer_id' => 1,
         'nested' => ['name' => 'Nested Name'],
     ];
+    (fn(): array => $this->nestedRelations = ['nested'])->call($this->repository);
     callProtectedMethod($this->repository, 'setModelAttributes', [$this->model, $saveData]);
 });
 

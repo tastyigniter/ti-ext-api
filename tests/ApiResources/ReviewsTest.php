@@ -13,6 +13,7 @@ use Igniter\Local\Models\ReviewSettings;
 use Igniter\Reservation\Models\Reservation;
 use Igniter\User\Models\Customer;
 use Igniter\User\Models\User;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
 
 it('returns all reviews', function(): void {
@@ -298,3 +299,35 @@ it('does not let a customer token update or delete a review', function(string $m
     'update' => ['PATCH', 'igniter.api.reviews.update'],
     'delete' => ['DELETE', 'igniter.api.reviews.destroy'],
 ]);
+
+it('does not write to the customer or location nested in a review', function(): void {
+    $customer = Customer::factory()->create();
+    $location = Location::factory()->create();
+    $review = Review::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $location->getKey()]);
+    $order = Order::factory()->create();
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['reviews:*']);
+
+    $this
+        ->patch(route('igniter.api.reviews.update', [$review->getKey()]), [
+            'reviewable_type' => 'orders',
+            'reviewable_id' => $order->getKey(),
+            'location_id' => $location->getKey(),
+            'customer_id' => $customer->getKey(),
+            'author' => 'Changed Author',
+            'quality' => 4,
+            'delivery' => 4,
+            'service' => 4,
+            'review_text' => 'Changed text',
+            'review_status' => true,
+            'customer' => ['email' => 'attacker@example.com', 'password' => 'NewPassw0rd!'],
+            'location' => ['location_telephone' => '555'],
+        ])
+        ->assertOk();
+
+    expect($review->fresh()->review_text)->toBe('Changed text')
+        ->and($customer->fresh())
+        ->email->toBe($customer->email)
+        ->password->toBe($customer->fresh()->password)
+        ->and(Hash::check('NewPassw0rd!', $customer->fresh()->password))->toBeFalse()
+        ->and($location->fresh()->location_telephone)->toBe($location->location_telephone);
+});

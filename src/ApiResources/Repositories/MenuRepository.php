@@ -12,6 +12,8 @@ class MenuRepository extends AbstractRepository
 {
     protected ?string $modelClass = Menu::class;
 
+    protected array $nestedRelations = ['special'];
+
     protected static $locationAwareConfig = [];
 
     protected function extendQuery(Builder $query): void
