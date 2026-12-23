@@ -17,8 +17,8 @@
     "require": {
         "laravel/sanctum": "^4.0",
         "spatie/laravel-fractal": "^6.0",
-        "tastyigniter/core": "^v4.4",
-        "tastyigniter/ti-ext-user": "^v4.0"
+        "tastyigniter/core": "5.x-dev as 5.0",
+        "tastyigniter/ti-ext-user": "5.x-dev as 5.0"
     },
     "require-dev": {
         "larastan/larastan": "^3.0",
