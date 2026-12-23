@@ -10,7 +10,7 @@
                     width="180"
                     height="180"
                     src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={{ urlencode($orderPointLoginQrData) }}"
-                    alt="@lang('igniter.api::default.qr_login.label_qr')"
+                    alt="{{ __('igniter.api::default.qr_login.label_qr') }}"
                 >
             </div>
             <div class="flex-grow-1" style="min-width: 220px;">
@@ -20,10 +20,10 @@
                         type="button"
                         class="btn btn-outline-secondary"
                         id="orderpoint-copy-login-code"
-                        data-copy-label="@lang('igniter.api::default.qr_login.button_copy')"
-                        data-copied-label="@lang('igniter.api::default.qr_login.button_copy_copied')"
-                        data-flash-message="@lang('igniter.api::default.qr_login.alert_copied')"
-                        data-flash-error="@lang('igniter.api::default.qr_login.alert_copy_failed')"
+                        data-copy-label="{{ __('igniter.api::default.qr_login.button_copy') }}"
+                        data-copied-label="{{ __('igniter.api::default.qr_login.button_copy_copied') }}"
+                        data-flash-message="{{ __('igniter.api::default.qr_login.alert_copied') }}"
+                        data-flash-error="{{ __('igniter.api::default.qr_login.alert_copy_failed') }}"
                     >
                         @lang('igniter.api::default.qr_login.button_copy')
                     </button>
@@ -33,7 +33,7 @@
                     class="btn btn-outline-secondary"
                     data-request="onRegenerateLoginCode"
                     data-request-flash=""
-                    data-progress-indicator="@lang('admin::lang.text_loading')"
+                    data-progress-indicator="{{ __('admin::lang.text_loading') }}"
                 >
                     @lang('igniter.api::default.qr_login.button_regenerate')
                 </button>
@@ -45,7 +45,7 @@
             class="btn btn-outline-secondary"
             data-request="onRegenerateLoginCode"
             data-request-flash=""
-            data-progress-indicator="@lang('admin::lang.text_loading')"
+            data-progress-indicator="{{ __('admin::lang.text_loading') }}"
         >
             @lang('igniter.api::default.qr_login.button_generate')
         </button>

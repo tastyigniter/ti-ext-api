@@ -165,3 +165,19 @@ it('deletes a menu item', function(): void {
         ->delete(route('igniter.api.menus.destroy', [$menu->getKey()]))
         ->assertStatus(204);
 });
+
+it('updates the special nested in a menu item', function(): void {
+    Sanctum::actingAs(User::factory()->superUser()->create(), ['menus:*']);
+    $menu = Menu::factory()->create();
+    $special = $menu->special()->create(['special_price' => 5, 'special_status' => 1, 'validity' => 'forever', 'type' => 'F']);
+
+    $this
+        ->patchJson(route('igniter.api.menus.update', [$menu->getKey()]), [
+            'menu_name' => 'Test menu item',
+            'menu_price' => 10,
+            'special' => ['special_price' => 3],
+        ])
+        ->assertOk();
+
+    expect($special->fresh()->special_price)->toBe(3.0);
+});

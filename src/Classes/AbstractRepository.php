@@ -39,6 +39,11 @@ class AbstractRepository
      */
     protected array $customerGuarded = [];
 
+    /**
+     * @var array<int, string> Relations of the repository model that a nested array may write to.
+     */
+    protected array $nestedRelations = [];
+
     public function find(int $id, array $attributes = ['*'])
     {
         $model = $this->createModel();
@@ -258,12 +263,26 @@ class AbstractRepository
                 in_array($model->getRelationType($attribute), $singularTypes)
             ));
 
+            if ($isNested && is_array($value) && !$this->canWriteNested($model, $attribute)) {
+                continue;
+            }
+
             if ($isNested && is_array($value) && $model->{$attribute}) {
                 $this->setModelAttributes($model->{$attribute}, $value);
             } elseif (!starts_with($attribute, '_')) {
                 $model->{$attribute} = $value;
             }
         }
+    }
+
+    /**
+     * A nested array writes to another record, which the caller may have no permission for,
+     * so only the relations listed by the repository are written, on its own model.
+     */
+    protected function canWriteNested($model, string $attribute): bool
+    {
+        return in_array($attribute, $this->nestedRelations, true)
+            && ($this->modelClass === null || is_a($model, $this->modelClass));
     }
 
     protected function applyLocationAwareScope($query)
