@@ -78,6 +78,26 @@ it('refuses a disabled action before asking for a token', function(): void {
     $this->getJson(route('igniter.api.orders.index'))->assertNotFound();
 });
 
+it('refuses a resource no longer registered after the routes were built', function(): void {
+    $this->getJson(route('igniter.api.menus.index'))->assertOk();
+
+    // Its extension stops registering it, so the next request removes it when syncing resources.
+    $unregister = function(): void {
+        unset(static::$registeredResources['menus']);
+    };
+    $unregister->bindTo(null, Resource::class)();
+    app()->forgetScopedInstances();
+
+    try {
+        $this->getJson(route('igniter.api.menus.index'))->assertNotFound();
+        $this->getJson(route('igniter.api.categories.index'))->assertOk();
+    } finally {
+        Resource::clearInternalCache();
+    }
+
+    expect(Resource::where('endpoint', 'menus')->exists())->toBeFalse();
+});
+
 it('builds routes for registered actions that are not enabled', function(): void {
     $resource = Resource::where('endpoint', 'menus')->firstOrFail();
     $resource->meta = array_merge((array)$resource->meta, ['actions' => ['index']]);
