@@ -103,11 +103,21 @@ class Resource extends Model
 
     public function getAvailableActions(): array
     {
-        $registeredResource = array_get((new static)->listRegisteredResources(), $this->endpoint, []);
-        $registeredActions = array_get($registeredResource, 'options.actions', []);
         $dbActions = (array)array_get($this->meta, 'actions', []);
 
-        return array_intersect($dbActions, $registeredActions);
+        return array_intersect($dbActions, $this->getRegisteredActions());
+    }
+
+    /**
+     * Actions the owning extension registers for this resource, whether enabled or not.
+     *
+     * @return list<string>
+     */
+    public function getRegisteredActions(): array
+    {
+        $registeredResource = array_get((new static)->listRegisteredResources(), $this->endpoint, []);
+
+        return array_values((array)array_get($registeredResource, 'options.actions', []));
     }
 
     /**

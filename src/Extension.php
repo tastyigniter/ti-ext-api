@@ -22,6 +22,7 @@ use Igniter\Api\ApiResources\Reviews;
 use Igniter\Api\ApiResources\Status;
 use Igniter\Api\ApiResources\Stocks;
 use Igniter\Api\ApiResources\Users;
+use Igniter\Api\Classes\AbstractRepository;
 use Igniter\Api\Classes\ApiManager;
 use Igniter\Api\Classes\LoginCodeManager;
 use Igniter\Api\Console\IssueApiToken;
@@ -60,6 +61,9 @@ class Extension extends BaseExtension
     {
         parent::register();
 
+        // A new application clears the models' extend callbacks, so repositories must extend them again.
+        AbstractRepository::clearExtendedModels();
+
         $this->mergeConfigFrom(__DIR__.'/../config/api.php', 'igniter-api');
 
         if ($this->app->runningInConsole()) {
@@ -73,7 +77,10 @@ class Extension extends BaseExtension
 
         $this->app['config']->set('fractal.default_serializer', $this->app['config']->get('igniter-api.serializer'));
 
-        $this->app->singleton(ApiManager::class);
+        // Per request: it holds the resources' enabled actions and access rules, which admins can
+        // change at any time, and the current request's token. Long-running workers such as
+        // Octane would otherwise keep the rules they booted with.
+        $this->app->scoped(ApiManager::class);
 
         $this->registerErrorHandler();
 
