@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AppliesLocationScope;
 use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Cart\Models\Menu;
+use Igniter\Cart\Models\Stock;
 use Igniter\Flame\Currency\Facades\Currency;
 use Igniter\Flame\Database\Attach\Media;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\Item;
 use League\Fractal\TransformerAbstract;
 
 class MenuTransformer extends TransformerAbstract
 {
+    use AppliesLocationScope;
     use AuthorizesIncludes;
     use MergesIdAttribute;
 
@@ -83,9 +87,21 @@ class MenuTransformer extends TransformerAbstract
     public function includeStocks(Menu $menuItem): ?Collection
     {
         return $this->collection(
-            $this->requestedByStaff('Admin.Inventory') ? $menuItem->stocks : [],
+            $this->requestedByStaff('Admin.Inventory') ? $this->stocksOfAssignedLocations($menuItem) : [],
             new StockTransformer,
             'stocks',
         );
+    }
+
+    /**
+     * A menu item can be sold at several locations, each with its own stock.
+     */
+    protected function stocksOfAssignedLocations(Menu $menuItem): EloquentCollection
+    {
+        $assignedIds = $this->assignedLocationIds();
+
+        return $menuItem->stocks
+            ->filter(fn(Stock $stock): bool => $assignedIds === [] || !$stock->location_id || in_array($stock->location_id, $assignedIds))
+            ->values();
     }
 }

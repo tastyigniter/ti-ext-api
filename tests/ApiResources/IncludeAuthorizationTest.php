@@ -7,6 +7,8 @@ namespace Igniter\Api\Tests\ApiResources;
 use Igniter\Admin\Models\Status;
 use Igniter\Admin\Models\StatusHistory;
 use Igniter\Api\ApiResources\Transformers\CustomerTransformer;
+use Igniter\Api\ApiResources\Transformers\LocationTransformer;
+use Igniter\Api\ApiResources\Transformers\MenuTransformer;
 use Igniter\Api\ApiResources\Transformers\OrderTransformer;
 use Igniter\Api\ApiResources\Transformers\ReservationTransformer;
 use Igniter\Api\Models\Token;
@@ -298,4 +300,32 @@ it('limits customer orders to those assigned to restricted staff', function(): v
     requestedBy($staff->fresh());
 
     expect((new CustomerTransformer)->includeOrders($customer)->getData()->modelKeys())->toBe([$assigned->getKey()]);
+});
+
+it('shows pending reviews only for the locations of the staff member', function(): void {
+    $location = Location::factory()->create();
+    $otherLocation = Location::factory()->create();
+    foreach ([$location, $otherLocation] as $reviewed) {
+        Review::factory()->create(['location_id' => $reviewed->getKey(), 'review_status' => 0]);
+    }
+    requestedBy(staffAtLocation($location, ['Admin.Reviews']));
+
+    expect((new LocationTransformer)->includeReviews($location)->getData())->toHaveCount(1)
+        ->and((new LocationTransformer)->includeReviews($otherLocation)->getData())->toBeEmpty();
+});
+
+it('shows stock only for the locations of the staff member', function(): void {
+    $location = Location::factory()->create();
+    $menu = Menu::factory()->create();
+    foreach ([[$location, 5], [Location::factory()->create(), 7]] as [$stockLocation, $quantity]) {
+        Stock::factory()->create([
+            'location_id' => $stockLocation->getKey(),
+            'stockable_id' => $menu->getKey(),
+            'stockable_type' => $menu->getMorphClass(),
+            'quantity' => $quantity,
+        ]);
+    }
+    requestedBy(staffAtLocation($location, ['Admin.Inventory']));
+
+    expect((new MenuTransformer)->includeStocks($menu)->getData()->pluck('quantity')->all())->toBe([5]);
 });

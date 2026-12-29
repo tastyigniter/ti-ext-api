@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AppliesLocationScope;
 use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\Flame\Database\Attach\Media;
@@ -15,6 +16,7 @@ use League\Fractal\TransformerAbstract;
 
 class LocationTransformer extends TransformerAbstract
 {
+    use AppliesLocationScope;
     use AuthorizesIncludes;
     use MergesIdAttribute;
 
@@ -60,7 +62,7 @@ class LocationTransformer extends TransformerAbstract
      */
     public function includeReviews(Location $location): ?Collection
     {
-        $reviews = $this->requestedByStaff('Admin.Reviews')
+        $reviews = $this->canSeeAllReviews($location)
             ? $location->reviews
             : $location->reviews->filter(fn(Review $review): bool => (bool)$review->review_status)->values();
 
@@ -69,5 +71,16 @@ class LocationTransformer extends TransformerAbstract
             new ReviewTransformer,
             'reviews',
         );
+    }
+
+    protected function canSeeAllReviews(Location $location): bool
+    {
+        if (!$this->requestedByStaff('Admin.Reviews')) {
+            return false;
+        }
+
+        $assignedIds = $this->assignedLocationIds();
+
+        return $assignedIds === [] || in_array($location->getKey(), $assignedIds);
     }
 }
