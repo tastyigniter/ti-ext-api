@@ -91,3 +91,13 @@ it('searches tokens by name', function(): void {
 
     expect(Token::query()->orSearch('kitchen', ['name'])->pluck('name')->all())->toBe(['Kitchen display']);
 });
+
+it('escapes the owner email in the tokens list', function(): void {
+    $column = (include __DIR__.'/../../resources/models/token.php')['list']['columns']['tokenable_id'];
+    $token = new Token;
+    $token->setRelation('tokenable', (new Customer)->forceFill(['email' => '"<b>x</b>"@example.com']));
+    $ownerless = (new Token)->setRelation('tokenable', null);
+
+    expect($column['formatter']($token, null, null))->toBe('&quot;&lt;b&gt;x&lt;/b&gt;&quot;@example.com')
+        ->and($column['formatter']($ownerless, null, null))->toBe('');
+});

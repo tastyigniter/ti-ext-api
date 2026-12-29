@@ -32,7 +32,7 @@ return [
                 'label' => 'lang:igniter.api::default.column_issued_to',
                 'searchable' => true,
                 'formatter' => function($record, $column, $value) {
-                    return $record->tokenable->email;
+                    return e($record->tokenable?->email);
                 },
             ],
             '_abilities' => [
