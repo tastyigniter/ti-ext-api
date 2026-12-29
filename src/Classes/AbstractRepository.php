@@ -211,7 +211,7 @@ class AbstractRepository
             ] as $method) {
                 $model->bindEvent('model.'.$method, function() use ($model, $method): void {
                     if (method_exists($this, $method)) {
-                        $this->$method($model);
+                        $this->{$method}($model);
                     }
                 });
             }

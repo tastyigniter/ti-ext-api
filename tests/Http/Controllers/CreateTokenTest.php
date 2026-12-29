@@ -187,7 +187,7 @@ it('rejects a staff token request when no requested ability is permitted', funct
 
 it('lets a beforeCreateToken listener refuse the token', function(): void {
     $user = User::factory()->superUser()->create();
-    Event::listen('igniter.api.beforeCreateToken', function($tokenUser, $request) use ($user): void {
+    Event::listen('igniter.api.beforeCreateToken', function($tokenUser, $request) use ($user): never {
         expect($tokenUser->getKey())->toBe($user->getKey())
             ->and($request->input('two_factor_code'))->toBe('123456');
 
