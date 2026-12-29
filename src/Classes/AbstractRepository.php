@@ -4,14 +4,13 @@ declare(strict_types=1);
 
 namespace Igniter\Api\Classes;
 
+use Igniter\Api\Traits\AppliesLocationScope;
 use Igniter\Api\Traits\GuardsAttributes;
 use Igniter\Api\Traits\HasGlobalScopes;
 use Igniter\Flame\Database\Model;
 use Igniter\Flame\Exception\SystemException;
 use Igniter\Flame\Traits\EventEmitter;
-use Igniter\Local\Models\Concerns\Locationable;
 use Igniter\User\Models\Customer;
-use Igniter\User\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model as IlluminateModel;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +18,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 class AbstractRepository
 {
+    use AppliesLocationScope;
     use EventEmitter;
     use GuardsAttributes;
     use HasGlobalScopes;
@@ -291,20 +291,7 @@ class AbstractRepository
             return;
         }
 
-        if (!in_array(Locationable::class, class_uses($query->getModel()))) {
-            return;
-        }
-
-        /** @var User|null $user Staff users carry locations; others resolve to null */
-        $user = request()->user();
-        $ids = $user?->locations?->where('location_status', true)->pluck('location_id')->all();
-        if (empty($ids)) {
-            return;
-        }
-
-        array_get($config, 'addAbsenceConstraint', true)
-            ? $query->whereHasOrDoesntHaveLocation($ids)
-            : $query->whereHasLocation($ids);
+        $this->applyLocationScope($query, (bool)array_get($config, 'addAbsenceConstraint', true));
     }
 
     protected function applyCustomerAwareScope($query)

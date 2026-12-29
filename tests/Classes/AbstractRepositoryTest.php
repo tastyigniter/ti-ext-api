@@ -10,7 +10,9 @@ use Igniter\Cart\Models\Order;
 use Igniter\Flame\Database\Builder;
 use Igniter\Flame\Database\Model;
 use Igniter\Flame\Exception\SystemException;
+use Igniter\Local\Models\Location;
 use Igniter\User\Models\Customer;
+use Igniter\User\Models\User;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Mockery;
@@ -325,7 +327,7 @@ it('does not apply location aware scope if model is not locationable', function(
     callProtectedMethod($repository, 'applyLocationAwareScope', [$query]);
 });
 
-it('does not apply location aware scope if user has no active locations', function(): void {
+it('applies location aware scope if all locations of the user are disabled', function(): void {
     $repository = new class extends AbstractRepository
     {
         protected ?string $modelClass = Order::class;
@@ -333,14 +335,14 @@ it('does not apply location aware scope if user has no active locations', functi
         protected static $locationAwareConfig = ['addAbsenceConstraint' => true];
     };
     $query = Mockery::mock(Builder::class);
-    $user = Mockery::mock(Customer::class);
+    $user = Mockery::mock(Customer::class)->makePartial();
     $locations = collect([
         ['location_id' => 1, 'location_status' => false],
         ['location_id' => 2, 'location_status' => false],
     ]);
     $query->shouldReceive('getModel')->andReturn(new Order);
     $user->shouldReceive('extendableGet')->with('locations')->andReturn($locations);
-    $query->shouldReceive('whereHasOrDoesntHaveLocation')->never();
+    $query->shouldReceive('whereHasOrDoesntHaveLocation')->with([1, 2])->once();
     $query->shouldReceive('whereHasLocation')->never();
     request()->setUserResolver(fn() => $user);
 
@@ -363,4 +365,19 @@ it('does not apply location aware scope if user has no locations', function(): v
     request()->setUserResolver(fn() => $user);
 
     callProtectedMethod($repository, 'applyLocationAwareScope', [$query]);
+});
+
+it('does not apply location aware scope to super users', function(): void {
+    $repository = new class extends AbstractRepository
+    {
+        protected ?string $modelClass = Order::class;
+
+        protected static $locationAwareConfig = [];
+    };
+    $user = User::factory()->superUser()->create();
+    $user->locations()->attach(Location::factory()->create()->getKey());
+    $order = Order::factory()->create(['location_id' => Location::factory()->create()->getKey()]);
+    request()->setUserResolver(fn() => $user->fresh());
+
+    expect($repository->find($order->getKey())->getKey())->toBe($order->getKey());
 });
