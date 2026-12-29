@@ -14,7 +14,7 @@ it('throws LogicException when response method is called', function(): void {
         use CreatesResponse;
     };
 
-    expect(function() use ($traitObject): void {
+    expect(function() use ($traitObject): never {
         $traitObject->response();
     })->toThrow(LogicException::class, 'Deprecated, use Fractal::create() or response()->json() instead');
 });

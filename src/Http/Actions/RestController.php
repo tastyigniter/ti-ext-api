@@ -161,7 +161,7 @@ class RestController extends ControllerAction
 
     protected function validateRequest(string $requestMethod): array
     {
-        $requestData = request()->$requestMethod();
+        $requestData = request()->{$requestMethod}();
 
         try {
             if ($requestMethod === 'query') {
@@ -171,7 +171,7 @@ class RestController extends ControllerAction
             if ($requestClass = $this->getConfig('request')) {
                 $request = app()->make($requestClass);
 
-                return $request->$requestMethod();
+                return $request->{$requestMethod}();
             }
 
             return $this->controller->restValidate($requestData);

@@ -31,18 +31,6 @@ parameters:
 			path: src/ApiResources/Transformers/CategoryTransformer.php
 
 		-
-			message: '#^Access to an undefined property Igniter\\User\\Models\\Customer\:\:\$orders\.$#'
-			identifier: property.notFound
-			count: 1
-			path: src/ApiResources/Transformers/CustomerTransformer.php
-
-		-
-			message: '#^Access to an undefined property Igniter\\User\\Models\\Customer\:\:\$reservations\.$#'
-			identifier: property.notFound
-			count: 1
-			path: src/ApiResources/Transformers/CustomerTransformer.php
-
-		-
 			message: '#^Access to an undefined property Igniter\\Local\\Models\\Location\:\:\$delivery_areas\.$#'
 			identifier: property.notFound
 			count: 1
