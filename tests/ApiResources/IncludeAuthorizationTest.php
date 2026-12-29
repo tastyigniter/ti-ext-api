@@ -18,6 +18,8 @@ use Igniter\Local\Models\Review;
 use Igniter\Reservation\Models\Reservation;
 use Igniter\User\Models\Address;
 use Igniter\User\Models\Customer;
+use Igniter\User\Models\User;
+use Igniter\User\Models\UserGroup;
 use Illuminate\Support\Collection;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
@@ -256,4 +258,44 @@ it('hides customer addresses from staff without the customers permission', funct
     Address::factory()->create(['customer_id' => $customer->getKey()]);
 
     expect((new CustomerTransformer)->includeAddresses($customer)->getData())->toBeEmpty();
+});
+
+function staffAtLocation(Location $location, array $permissions, int $salePermission = 1): User
+{
+    $user = staffUserWithPermissions($permissions);
+    $user->forceFill(['sale_permission' => $salePermission])->save();
+    $user->locations()->attach($location->getKey());
+
+    return $user->fresh();
+}
+
+it('limits customer orders and reservations to the locations of the staff member', function(bool $enabled): void {
+    $location = Location::factory()->create(['location_status' => $enabled]);
+    $otherLocation = Location::factory()->create();
+    $customer = Customer::factory()->create();
+    $order = Order::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $location->getKey()]);
+    Order::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $otherLocation->getKey()]);
+    $reservation = Reservation::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $location->getKey()]);
+    Reservation::factory()->create(['customer_id' => $customer->getKey(), 'location_id' => $otherLocation->getKey()]);
+    Sanctum::actingAs(staffAtLocation($location, ['Admin.Customers', 'Admin.Orders', 'Admin.Reservations']), ['customers:*']);
+
+    $response = $this->getJson(route('igniter.api.customers.show', [$customer->getKey()]).'?'.http_build_query(['include' => 'orders,reservations']))
+        ->assertOk();
+
+    expect(includedOfType($response, 'orders')->pluck('id')->all())->toBe([(string)$order->getKey()])
+        ->and(includedOfType($response, 'reservations')->pluck('id')->all())->toBe([(string)$reservation->getKey()]);
+})->with(['enabled location' => true, 'disabled location' => false]);
+
+it('limits customer orders to those assigned to restricted staff', function(): void {
+    $location = Location::factory()->create();
+    $group = UserGroup::factory()->create();
+    $staff = staffAtLocation($location, ['Admin.Customers', 'Admin.Orders'], 3);
+    $staff->groups()->attach($group->getKey());
+    $customer = Customer::factory()->create();
+    $attributes = ['customer_id' => $customer->getKey(), 'location_id' => $location->getKey(), 'assignee_group_id' => $group->getKey()];
+    $assigned = Order::factory()->create($attributes + ['assignee_id' => $staff->getKey()]);
+    Order::factory()->create($attributes + ['assignee_id' => null]);
+    requestedBy($staff->fresh());
+
+    expect((new CustomerTransformer)->includeOrders($customer)->getData()->modelKeys())->toBe([$assigned->getKey()]);
 });

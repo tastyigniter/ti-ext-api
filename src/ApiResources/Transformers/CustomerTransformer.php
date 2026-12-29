@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Igniter\Api\ApiResources\Transformers;
 
+use Igniter\Api\Traits\AppliesAssigneeScope;
+use Igniter\Api\Traits\AppliesLocationScope;
 use Igniter\Api\Traits\AuthorizesIncludes;
 use Igniter\Api\Traits\MergesIdAttribute;
 use Igniter\User\Models\Customer;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use League\Fractal\Resource\Collection;
 use League\Fractal\TransformerAbstract;
 
 class CustomerTransformer extends TransformerAbstract
 {
+    use AppliesAssigneeScope;
+    use AppliesLocationScope;
     use AuthorizesIncludes;
     use MergesIdAttribute;
 
@@ -72,7 +78,7 @@ class CustomerTransformer extends TransformerAbstract
             return $this->collection([], new OrderTransformer, 'orders');
         }
 
-        return $this->collection($customer->orders, new OrderTransformer, 'orders');
+        return $this->collection($this->limitToStaff($customer, 'orders'), new OrderTransformer, 'orders');
     }
 
     public function includeReservations(Customer $customer): Collection
@@ -81,6 +87,21 @@ class CustomerTransformer extends TransformerAbstract
             return $this->collection([], new ReservationTransformer, 'reservations');
         }
 
-        return $this->collection($customer->reservations, new ReservationTransformer, 'reservations');
+        return $this->collection($this->limitToStaff($customer, 'reservations'), new ReservationTransformer, 'reservations');
+    }
+
+    /**
+     * Staff get the same records here as from the orders and reservations resources:
+     * those of their own locations, and only the ones assigned to them if so restricted.
+     */
+    protected function limitToStaff(Customer $customer, string $relationName): EloquentCollection
+    {
+        /** @var HasMany $relation */
+        $relation = $customer->{$relationName}();
+        $query = $relation->getQuery();
+        $this->applyLocationScope($query);
+        $this->applyAssigneeScope($query);
+
+        return $relation->get();
     }
 }
